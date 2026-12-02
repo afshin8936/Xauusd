@@ -1,0 +1,269 @@
+'use client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Chart from './chart';
+
+const prices = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fa = new Intl.NumberFormat('fa-IR');
+const date = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'medium', timeStyle: 'short' });
+const shortDate = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'medium' });
+const format = value => value == null ? '—' : prices.format(value);
+const directionLabel = value => value === 1 ? 'صعودی' : value === -1 ? 'نزولی' : 'خنثی';
+const action = value => value === 1 ? 'خرید' : value === -1 ? 'فروش' : 'انتظار';
+const tone = value => value === 1 ? 'positive' : value === -1 ? 'negative' : 'neutral';
+const strategies = { pullback: 'پولبک در روند', breakout: 'شکست محدوده' };
+const modes = { demo: 'دادهٔ آزمایشی', import: 'فایل تاریخی', online: 'منبع آنلاین' };
+const timeframes = { '15m': '۱۵ دقیقه', '1h': '۱ ساعت', '4h': '۴ ساعت' };
+const storageKey = 'xau-gold-desk-paper-v1';
+
+export default function Dashboard({ initial }) {
+  const [data, setData] = useState(initial);
+  const [mode, setMode] = useState('demo');
+  const [strategy, setStrategy] = useState('pullback');
+  const [oilFilter, setOilFilter] = useState(true);
+  const [timeframe, setTimeframe] = useState('15m');
+  const [showOil, setShowOil] = useState(true);
+  const [cost, setCost] = useState('0.60');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [auto, setAuto] = useState(false);
+  const [paper, setPaper] = useState([]);
+  const [clock, setClock] = useState(0);
+  const lastRequest = useRef(null);
+  const inFlight = useRef(false);
+
+  const run = useCallback(async (payload, background = false) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (!background) setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/analyze', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'تحلیل انجام نشد.');
+      lastRequest.current = payload;
+      setClock(Date.now());
+      setData(result);
+    } catch (issue) {
+      setError(issue.message || 'ارتباط با برنامه برقرار نشد.');
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!auto || mode !== 'online' || data.mode !== 'online') return;
+    const interval = setInterval(() => {
+      if (!document.hidden && lastRequest.current?.mode === 'online') run(lastRequest.current, true);
+    }, 60_000);
+    return () => clearInterval(interval);
+  }, [auto, mode, data.mode, run]);
+
+  useEffect(() => {
+    if (data.mode !== 'online') return;
+    const updateClock = () => setClock(Date.now());
+    const timer = setInterval(updateClock, 5_000);
+    document.addEventListener('visibilitychange', updateClock);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', updateClock);
+    };
+  }, [data.mode]);
+
+  useEffect(() => {
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch {}
+    if (!Array.isArray(saved)) saved = [];
+    if (data.mode === 'online') {
+      const next = Object.entries(data.signals).flatMap(([name, variants]) =>
+        Object.entries(variants).filter(([, value]) => value.direction).map(([oil, value]) => ({
+          ...value, t: data.time, name, oil, id: [data.time, name, oil].join('/'),
+        })));
+      const known = new Set(saved.map(item => item.id));
+      saved = [...next.filter(item => !known.has(item.id)), ...saved].slice(0, 100);
+      try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch {}
+    }
+    setPaper(saved);
+  }, [data]);
+
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const files = ['goldCsv', 'oilCsv', 'newsCsv'];
+    const payload = {
+      mode, cost: Number(cost), newsFrom: form.get('newsFrom'), newsTo: form.get('newsTo'),
+    };
+    try {
+      let size = 0;
+      for (const key of files) {
+        const file = form.get(key);
+        if (!file?.size) continue;
+        size += file.size;
+        if (size > 16 * 1024 * 1024) throw new Error('مجموع حجم فایل‌های CSV باید کمتر از ۱۶ مگابایت باشد.');
+        payload[key] = await file.text();
+      }
+      await run(payload);
+    } catch (issue) { setError(issue.message); }
+  }
+
+  const signal = data.signals[strategy][Number(oilFilter)];
+  const selected = data.tests.find(test => test.strategy === strategy && test.useOil === oilFilter);
+  const outdated = data.stale || (data.mode === 'online' && clock - data.time >= 30 * 60_000);
+  const approachingEvent = data.mode === 'online' && data.upcoming.find(event => Math.abs(event.t - clock) <= 30 * 60_000);
+  const signalValid = !(data.mode === 'online' && (error || outdated || approachingEvent));
+  const signalDirection = signalValid ? signal.direction : 0;
+  const hasOil = data.oilCount > 0;
+  const historical = data.mode === 'import';
+
+  return <main>
+    <header className="top">
+      <div className="top-inner">
+        <a className="brand" href="#" aria-label="میز طلا، صفحه اصلی">
+          <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+          <span><strong>میز طلا</strong><small>اونس جهانی و نفت خام</small></span>
+        </a>
+        <nav aria-label="بخش‌های داشبورد">
+          <a href="#market">بازار</a><a href="#backtest">بک‌تست</a><a href="#source">منبع داده</a>
+        </nav>
+        <span className="market-chip" dir="ltr">XAU / USD</span>
+      </div>
+    </header>
+
+    <div className="shell">
+      <section className="intro" id="market">
+        <div><h1>داشبورد اونس جهانی</h1><p>{historical ? 'بازخوانی دادهٔ تاریخی' : 'تحلیل کندلی، نفت WTI و رویدادهای اقتصادی آمریکا'}</p></div>
+        <div className="state"><span className={data.mode === 'online' && !outdated && !error ? 'live' : ''} />
+          {modes[data.mode]}{outdated ? ' · قدیمی' : ''}</div>
+      </section>
+      {data.mode === 'demo' && <div className="notice">قیمت‌ها و معاملات این نما از دادهٔ شبیه‌سازی‌شده‌اند. <a href="#source">انتخاب دادهٔ واقعی</a></div>}
+      {data.mode === 'online' && error && <div className="notice" role="alert">به‌روزرسانی ناموفق بود. نمودار آخرین دادهٔ دریافتی را نشان می‌دهد.</div>}
+
+      <section className="metrics" aria-label="شاخص‌ها">
+        <Kpi label="آخرین بسته‌شدن طلا" value={format(data.price)} detail="دلار به‌ازای هر اونس" />
+        <Kpi label="روند ۱ ساعته" value={directionLabel(data.oneHour)} color={tone(data.oneHour)} detail="EMA 8 / 21" />
+        <Kpi label="روند ۴ ساعته" value={directionLabel(data.fourHour)} color={tone(data.fourHour)} detail="EMA 8 / 21" />
+        <Kpi label="تغییر ساعتی نفت WTI" value={data.oil ? format(data.oil.change) + '%' : '—'} color={tone(Math.sign(data.oil?.change ?? 0))}
+          detail={data.oil?.correlation == null ? 'همبستگی: نمونهٔ هم‌زمان کافی نیست' :
+            'همبستگی با طلا: ' + format(data.oil.correlation) + ' · ' + fa.format(data.oil.samples) + ' نمونه'} />
+      </section>
+
+      <div className="market-grid">
+        <section className="panel graph">
+          <div className="panel-head">
+            <div><h2>نمودار قیمت</h2><p>بسته‌شدن آخرین کندل · {date.format(data.time)} تهران</p></div>
+            <div className="segments" aria-label="تایم‌فریم">
+              {Object.entries(timeframes).map(([value, name]) =>
+                <button key={value} type="button" aria-pressed={value === timeframe} onClick={() => setTimeframe(value)}>{name}</button>)}
+            </div>
+          </div>
+          <Chart data={data.charts[timeframe]} showOil={showOil && hasOil} />
+          <div className="chart-foot">
+            <span><i className="color-key" /> طلا · دلار/اونس</span>
+            <label><input type="checkbox" checked={showOil && hasOil} disabled={!hasOil} onChange={event => setShowOil(event.target.checked)} />
+              <i className="color-key oil" /> نفت WTI · دلار/بشکه</label>
+          </div>
+        </section>
+
+        <section className="panel signal">
+          <div className="panel-head"><div><h2>{historical ? 'سیگنال آخرین کندل تاریخی' : 'وضعیت سیگنال'}</h2><p>{data.mode === 'demo' ? 'نتیجهٔ آزمایشی' : modes[data.mode]}</p></div></div>
+          <div className={'signal-badge ' + tone(signalDirection)}>{action(signalDirection)}</div>
+          <label className="field">استراتژی
+            <select value={strategy} onChange={event => setStrategy(event.target.value)}>{Object.entries(strategies).map(([id, title]) =>
+              <option key={id} value={id}>{title}</option>)}</select>
+          </label>
+          <label className="toggle"><input checked={oilFilter} type="checkbox" onChange={event => setOilFilter(event.target.checked)} /> فیلتر نفت WTI</label>
+          {outdated && <p className="inline-notice">آخرین کندل طلا قدیمی است. داده‌ها را دوباره دریافت کنید.</p>}
+          {approachingEvent && <p className="inline-notice">توقف سیگنال در بازهٔ {approachingEvent.title}</p>}
+          <ul className="checks">{signal.checks.map(({ label, ok }) =>
+            <li key={label}><span className={ok ? 'pass' : ''} aria-label={ok ? 'برقرار' : 'برقرار نیست'}>{ok ? '✓' : '−'}</span>{label}</li>)}</ul>
+          {signalDirection !== 0 && <dl className="levels">
+            <div><dt>ورود مرجع</dt><dd>{format(signal.entry)}</dd></div>
+            <div><dt>حد ضرر</dt><dd>{format(signal.stop)}</dd></div>
+            <div><dt>هدف</dt><dd>{format(signal.target)}</dd></div>
+          </dl>}
+        </section>
+      </div>
+
+      <div className="details-grid">
+        <section className="panel results" id="backtest">
+          <div className="panel-head">
+            <div><h2>مقایسهٔ استراتژی‌ها</h2><p>۳۰٪ پایانی داده‌ها · {shortDate.format(data.from)} تا {shortDate.format(data.to)}</p></div>
+          </div>
+          <div className="scroll">
+            <table><thead><tr><th>استراتژی</th><th>نفت</th><th>معامله</th><th>درصد برد</th><th>خالص</th><th>افت بیشینه</th></tr></thead>
+              <tbody>{data.tests.map(test => {
+                const active = selected === test;
+                return <tr key={test.strategy + test.useOil} className={active ? 'selected' : ''}>
+                  <th scope="row">{strategies[test.strategy]}</th><td>{test.useOil ? 'با فیلتر' : 'بدون فیلتر'}</td>
+                  <td>{fa.format(test.count)}</td><td dir="ltr">{test.winRate == null ? '—' : format(test.winRate) + '%'}</td>
+                  <td dir="ltr" className={tone(Math.sign(test.net))}>{test.count ? format(test.net) : '—'}</td>
+                  <td dir="ltr">{test.count ? format(test.maxDrawdown) : '—'}</td>
+                </tr>;
+              })}</tbody></table>
+          </div>
+          <p className="footnote">خالص و افت بر مبنای معاملات بسته‌شده و بر حسب دلار/اونس‌اند. هزینهٔ رفت‌وبرگشت هر معامله {format(data.cost)} دلار/اونس است.</p>
+          {!data.historicalNewsCovered && <p className="inline-notice">پوشش تقویم برای کل دورهٔ بک‌تست موجود نیست. فیلتر فقط روی خبرهای ثبت‌شده اعمال شده.</p>}
+          <details>
+            <summary>آخرین معاملات شبیه‌سازی‌شدهٔ ردیف انتخابی</summary>
+            {selected.recent.length ? <div className="scroll"><table>
+              <thead><tr><th>ورود به وقت تهران</th><th>جهت</th><th>ورود</th><th>خروج</th><th>خالص</th></tr></thead>
+              <tbody>{selected.recent.map(trade => <tr key={trade.t}><td>{date.format(trade.t)}</td><td>{action(trade.direction)}</td>
+                <td>{format(trade.entry)}</td><td>{format(trade.exit)}</td><td dir="ltr">{format(trade.pnl)}</td></tr>)}</tbody>
+            </table></div> : <p className="footnote">در این بازه معامله‌ای ثبت نشد.</p>}
+          </details>
+        </section>
+
+        <section className="panel calendar">
+          <div className="panel-head"><div><h2>تقویم اقتصادی</h2><p>به وقت تهران · توقف از ۳۰ دقیقه قبل تا ۳۰ دقیقه بعد</p></div></div>
+          <ul>{data.upcoming.slice(0, 6).map(event =>
+            <li key={`${event.t}-${event.title}`}><time>{date.format(event.t)}</time>
+              {event.source ? <a href={event.source} target="_blank" rel="noreferrer">{event.title}</a> : <span>{event.title}</span>}</li>)}</ul>
+          {!data.upcoming.length && <p className="footnote">خبر آینده در تقویم فعلی ثبت نشده است.</p>}
+          <p className="footnote">تقویم داخلی شامل رویدادهای منتخب دسامبر ۲۰۲۶ است. CSV در بازهٔ پوشش اعلامی جایگزین تقویم داخلی می‌شود.</p>
+        </section>
+      </div>
+
+      <section className="panel input-panel" id="source">
+        <div className="panel-head"><div><h2>منبع داده و تنظیمات آزمون</h2><p>{fa.format(data.count)} کندل طلا · {fa.format(data.oilCount)} کندل نفت در تحلیل فعلی</p></div></div>
+        <form onSubmit={submit}>
+          <div className="form-grid">
+            <label className="field">منبع داده<select value={mode} onChange={event => setMode(event.target.value)}>
+              {Object.entries(modes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select></label>
+            <label className="field">هزینهٔ رفت‌وبرگشت (دلار/اونس)<input type="number" dir="ltr" min="0" max="100" step="0.01"
+              required value={cost} onChange={event => setCost(event.target.value)} /></label>
+            {mode === 'import' && <>
+              <label className="field">CSV طلا (۱۵ دقیقه‌ای)<input name="goldCsv" type="file" accept=".csv,text/csv" required /></label>
+              <label className="field">CSV نفت WTI (۱۵ دقیقه‌ای)<input name="oilCsv" type="file" accept=".csv,text/csv" /></label>
+            </>}
+            {mode !== 'demo' && <>
+              <label className="field">CSV تقویم خبری<input name="newsCsv" type="file" accept=".csv,text/csv" /></label>
+              <label className="field">شروع پوشش تقویم (UTC)<input name="newsFrom" type="date" dir="ltr" /></label>
+              <label className="field">پایان پوشش تقویم (UTC، شامل روز آخر)<input name="newsTo" type="date" dir="ltr" /></label>
+            </>}
+          </div>
+          {mode === 'import' && <p className="footnote">ستون‌های قیمت <code dir="ltr">time,open,high,low,close</code> و ستون‌های خبر <code dir="ltr">time,title</code>. زمان کندل، آغاز بازه همراه با منطقهٔ زمانی است.</p>}
+          {mode === 'online' && <label className="toggle"><input type="checkbox" checked={auto} onChange={event => setAuto(event.target.checked)} /> تازه‌سازی هر دقیقه در زبانهٔ فعال</label>}
+          <button className="primary" type="submit" disabled={busy}>{busy ? 'در حال تحلیل…' : 'اجرای تحلیل'}</button>
+          {error && <p className="error" role="alert">{error}</p>}
+        </form>
+      </section>
+
+      {(mode === 'online' || paper.length > 0) && <section className="panel paper">
+        <div className="panel-head"><div><h2>ثبت آزمایشی سیگنال‌های آنلاین</h2><p>ذخیره در همین مرورگر</p></div></div>
+        {paper.length > 0 ? <div className="scroll"><table>
+          <thead><tr><th>زمان سیگنال</th><th>استراتژی</th><th>نفت</th><th>جهت</th><th>ورود مرجع</th><th>حد ضرر</th><th>هدف</th></tr></thead>
+          <tbody>{paper.slice(0, 20).map(row => <tr key={row.id}><td>{date.format(row.t)}</td><td>{strategies[row.name]}</td>
+            <td>{row.oil === '1' ? 'با فیلتر' : 'بدون فیلتر'}</td><td>{action(row.direction)}</td><td>{format(row.entry)}</td>
+            <td>{format(row.stop)}</td><td>{format(row.target)}</td></tr>)}</tbody></table></div>
+          : <p className="footnote">هنوز سیگنال آنلاینی ثبت نشده است.</p>}
+      </section>}
+    </div>
+  </main>;
+}
+
+function Kpi({ label, value, detail, color }) {
+  return <div className="kpi"><span>{label}</span><strong className={color} dir="auto">{value}</strong><small>{detail}</small></div>;
+}

@@ -1,0 +1,97 @@
+import { analyze } from '../../../lib/engine.mjs';
+import { demoData, officialCalendar, InputError, marketData, parseCandles, parseNews } from '../../../lib/data.mjs';
+
+export const runtime = 'nodejs';
+const LIMIT = 18 * 1024 * 1024;
+const MAX_NEWS = 10_000;
+
+async function readJson(request) {
+  const reader = request.body?.getReader();
+  if (!reader) throw new InputError('بدنهٔ درخواست خالی است.');
+  const decoder = new TextDecoder();
+  let length = 0, json = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    if (length > LIMIT) {
+      await reader.cancel();
+      throw new InputError('حجم فایل‌های ورودی بیش از ۱۸ مگابایت است.');
+    }
+    json += decoder.decode(value, { stream: true });
+  }
+  try {
+    const parsed = JSON.parse(json + decoder.decode());
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch {}
+  throw new InputError('ورودی JSON معتبر نیست.');
+}
+
+function dateBoundary(input) {
+  if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input)) {
+    throw new InputError('بازهٔ پوشش تقویم CSV را وارد کنید.');
+  }
+  const time = Date.parse(input + 'T00:00:00Z');
+  if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== input) {
+    throw new InputError('تاریخ پوشش تقویم معتبر نیست.');
+  }
+  return time;
+}
+
+function result(data) {
+  return Response.json(data, { headers: { 'Cache-Control': 'no-store' } });
+}
+
+export function GET() {
+  const demo = demoData();
+  return result(analyze({
+    ...demo, mode: 'demo', cost: 0.6, newsCovered: true,
+    upcoming: officialCalendar.entries, events: [...demo.events, ...officialCalendar.entries].sort((a, b) => a.t - b.t),
+  }));
+}
+
+export async function POST(request) {
+  try {
+    const { mode, goldCsv, oilCsv, newsCsv, newsFrom, newsTo, cost } = await readJson(request);
+    if (!['demo', 'import', 'online'].includes(mode) ||
+        typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0 || cost > 100) {
+      throw new InputError('حالت داده یا هزینهٔ معامله معتبر نیست.');
+    }
+    for (const csv of [goldCsv, oilCsv, newsCsv]) {
+      if (csv != null && typeof csv !== 'string') throw new InputError('ورودی CSV معتبر نیست.');
+    }
+    const now = Date.now();
+    const custom = newsCsv ? parseNews(newsCsv) : [];
+    if (custom.length > MAX_NEWS) throw new InputError('تعداد رویدادهای خبری از حد مجاز بیشتر است.');
+    const coverage = newsCsv ? [dateBoundary(newsFrom), dateBoundary(newsTo) + 86_400_000] : null;
+    if (coverage && (coverage[1] <= coverage[0] || custom.some(e => e.t < coverage[0] || e.t >= coverage[1]))) {
+      throw new InputError('تاریخ‌های خبر باید داخل بازهٔ پوشش تقویم باشند.');
+    }
+    const demo = mode === 'demo' ? demoData() : null;
+    const series = demo ?? (mode === 'online' ? await marketData(now) : {
+      gold: parseCandles(goldCsv || '', now),
+      oil: oilCsv ? parseCandles(oilCsv, now) : [],
+    });
+    if (series.gold.length < 420) throw new InputError('حداقل ۴۲۰ کندل بستهٔ ۱۵ دقیقه‌ای طلا لازم است.');
+    const internalEvents = officialCalendar.entries.filter(
+      event => !coverage || event.t < coverage[0] || event.t >= coverage[1],
+    );
+    const uniqueEvents = new Map(
+      [...(demo?.events ?? []), ...custom, ...internalEvents].map(event => [JSON.stringify([event.t, event.title]), event]),
+    );
+    const events = [...uniqueEvents.values()].sort((a, b) => a.t - b.t);
+    const time = demo?.now ?? now;
+    const covered = (a, b) => (a >= officialCalendar.from && b < officialCalendar.to) ||
+      Boolean(coverage && a >= coverage[0] && b < coverage[1]);
+    return result(analyze({
+      ...series, mode, cost, now: time, events,
+      newsCovered: covered(time - 30 * 60_000, time + 30 * 60_000),
+      historicalNewsCovered: Boolean(demo) || covered(series.gold[Math.floor(series.gold.length * 0.7)].t, series.gold.at(-1).t),
+      upcoming: events.filter(event => event.t >= time).slice(0, 12),
+    }));
+  } catch (error) {
+    return Response.json({
+      error: error instanceof InputError ? error.message : 'ارتباط با منبع داده برقرار نشد یا پردازش داده ناموفق بود.',
+    }, { status: error instanceof InputError ? 400 : 502 });
+  }
+}

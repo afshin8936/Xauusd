@@ -3,12 +3,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Chart from './chart';
 import PaperPanel from './paper-panel';
 import { useLiveGold } from './use-live-gold';
-import { entryStrategies, strategies } from '../lib/strategies.mjs';
+import { entryStrategies, minuteStrategy, quarterStrategies, signalTimeframes, strategies } from '../lib/strategies.mjs';
 import { mergeMinuteChart } from '../lib/live-candles.mjs';
 import { useMinuteChart } from './use-minute-chart';
 
 const prices = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fa = new Intl.NumberFormat('fa-IR');
+const smallPrice = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 });
+const noSignal = { direction: 0, checks: [] };
 const date = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'medium', timeStyle: 'short' });
 const shortDate = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'medium' });
 const format = value => value == null ? '—' : prices.format(value);
@@ -28,7 +30,8 @@ function savePreference(key, value) {
 export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
   const [data, setData] = useState(initial);
   const [mode, setMode] = useState(onlineConfigured ? 'online' : 'demo');
-  const [strategy, setStrategy] = useState('combined');
+  const [quarterStrategy, setQuarterStrategy] = useState('combined');
+  const [signalFrame, setSignalFrame] = useState('15m');
   const [oilFilter, setOilFilter] = useState(true);
   const [timeframe, setTimeframe] = useState('15m');
   const [showOil, setShowOil] = useState(true);
@@ -41,6 +44,9 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
   const lastRequest = useRef(null);
   const inFlight = useRef(false);
   const started = useRef(false);
+  const supportsMinuteSignals = data.provider === 'mt5' && data.mode === 'online';
+  const minuteSignal = supportsMinuteSignals && signalFrame === '1m';
+  const strategy = minuteSignal ? minuteStrategy : quarterStrategy;
   const onlineMinute = data.mode === 'online' && timeframe === '1m';
   const minute = useMinuteChart(onlineMinute, onlineMinute);
   const goldLive = useLiveGold(onlineMinute);
@@ -79,12 +85,12 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
   }, [initial.cost, onlineConfigured, run]);
 
   useEffect(() => {
-    if (!auto || mode !== 'online' || data.mode !== 'online') return;
+    if ((!auto && !minuteSignal) || mode !== 'online' || data.mode !== 'online') return;
     const interval = setInterval(() => {
       if (!document.hidden && lastRequest.current?.mode === 'online') run(lastRequest.current, true);
-    }, 60_000);
+    }, minuteSignal ? 20_000 : 60_000);
     return () => clearInterval(interval);
-  }, [auto, mode, data.mode, run]);
+  }, [auto, minuteSignal, mode, data.mode, run]);
 
   useEffect(() => {
     if (data.mode !== 'online') return;
@@ -137,23 +143,29 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
     } catch (issue) { setError(issue.message); }
   }
 
-  const signal = data.signals[strategy][Number(oilFilter)];
+  const signal = data.signals[strategy]?.[Number(oilFilter)] ?? noSignal;
+  const signalTime = minuteSignal ? signal.signalAt : data.time;
+  const signalExpiry = minuteSignal ? signal.expiresAt : data.signalExpiresAt;
   const selected = data.tests.find(test => test.strategy === strategy && test.useOil === oilFilter);
   const outdated = data.stale || (data.signalExpiresAt != null && clock >= data.signalExpiresAt);
+  const signalOutdated = minuteSignal ? signalExpiry != null && clock >= signalExpiry : outdated;
   const approachingEvent = data.mode === 'online' && data.upcoming.find(event => Math.abs(event.t - clock) <= 30 * 60_000);
-  const signalValid = !(data.mode === 'online' && (error || outdated || approachingEvent));
+  const signalValid = !(data.mode === 'online' && (error || signalOutdated || approachingEvent));
   const signalDirection = signalValid ? signal.direction : 0;
   const blockers = {
     trend: 'روندهای ۱ و ۴ ساعته هم‌جهت نیستند یا دادهٔ کافی وجود ندارد.',
     setup: 'الگوی ورود روی آخرین کندل بستهٔ ۱۵ دقیقه تأیید نشد.',
     freshness: 'آخرین کندل ۱۵ دقیقه‌ای قدیمی است.',
+    minuteFreshness: 'آخرین کندل ۱ دقیقه‌ای قدیمی است.',
+    pipSize: 'اندازهٔ پیپ مشخص نیست. رابط MT5 را به‌روز کنید یا MT5_GOLD_PIP_SIZE را تنظیم کنید.',
   };
-  const failed = signal.checks.find(check => check.id !== 'setup' && !check.ok) ??
+  const failed = signal.checks.find(check => check.id !== 'setup' && check.id !== 'minuteSetup' && !check.ok) ??
     signal.checks.find(check => !check.ok);
   const waitReason = approachingEvent ? 'توقف سیگنال در بازهٔ ' + approachingEvent.title :
-    outdated ? blockers.freshness :
+    signalOutdated ? (minuteSignal ? blockers.minuteFreshness : blockers.freshness) :
     !signalValid ? 'دادهٔ تازه از منبع آنلاین دریافت نشد.' :
     (blockers[failed?.id] ?? failed?.label ?? 'شرایط ورود کامل نشده است.');
+  const level = minuteSignal ? value => smallPrice.format(value) : format;
   const risk = signalDirection ? Math.abs(signal.entry - signal.stop) : 0;
   const rewardRatio = risk > 0 ? Math.abs(signal.target - signal.entry) / risk : null;
   const selectedPaper = paper.filter(row => row.name === strategy && row.oil === String(Number(oilFilter)));
@@ -244,11 +256,21 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
         </section>
 
         <section className="panel signal">
-          <div className="panel-head"><div><h2>{historical ? 'سیگنال آخرین کندل تاریخی' : 'وضعیت سیگنال'}</h2><p>{data.mode === 'demo' ? 'نتیجهٔ آزمایشی' : modes[data.mode]} · ورود بر اساس کندل ۱۵ دقیقه‌ای</p></div></div>
+          <div className="panel-head"><div><h2>{historical ? 'سیگنال آخرین کندل تاریخی' : 'وضعیت سیگنال'}</h2><p>{data.mode === 'demo' ? 'نتیجهٔ آزمایشی' : modes[data.mode]} · کندل بستهٔ {signalTimeframes[minuteSignal ? '1m' : '15m']}</p></div></div>
           <div className={'signal-badge ' + tone(signalDirection)}>{action(signalDirection)}</div>
           <div className="signal-controls">
+            {supportsMinuteSignals && <label className="field">تایم‌فریم سیگنال
+              <select value={signalFrame} onChange={event => {
+                const frame = event.target.value;
+                setSignalFrame(frame);
+                setTimeframe(frame);
+                savePreference(timeframeKey, frame);
+              }}>{Object.entries(signalTimeframes).map(([id, title]) =>
+                <option key={id} value={id}>{title}</option>)}</select>
+            </label>}
             <label className="field">روش سیگنال
-              <select value={strategy} onChange={event => setStrategy(event.target.value)}>{Object.entries(strategies).map(([id, title]) =>
+              <select value={strategy} onChange={event => setQuarterStrategy(event.target.value)}>{Object.entries(minuteSignal ?
+                { [minuteStrategy]: strategies[minuteStrategy] } : quarterStrategies).map(([id, title]) =>
                 <option key={id} value={id}>{title}</option>)}</select>
             </label>
             <label className="toggle"><input checked={oilFilter} type="checkbox" onChange={event => setOilFilter(event.target.checked)} /> فیلتر نفت WTI</label>
@@ -260,17 +282,22 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
             </li>)}</ul>
           </div>}
           {strategy === 'nodeHunt' && <p className="footnote">روش آزمایشی · مقایسه در بک‌تست و دفتر MT5</p>}
+          {minuteSignal && <p className="footnote">روش آزمایشی · حداقل هدف خالص ۵۰ پیپ در شبیه‌سازی
+            {signal.pipSize && <> · هر پیپ <bdi dir="ltr">{smallPrice.format(signal.pipSize)}</bdi> دلار/اونس</>}
+            {signal.cost != null && <> · هزینهٔ مبنا <bdi dir="ltr">{format(signal.cost)}</bdi> دلار/اونس</>}
+          </p>}
           {signal.zone && <p className="footnote">ناحیهٔ گره <bdi dir="ltr">{format(signal.zone.low)} – {format(signal.zone.high)}</bdi></p>}
           {signalDirection ? <>
             <dl className="levels">
-              <div><dt>ورود مرجع</dt><dd>{format(signal.entry)}</dd></div>
-              <div><dt>حد ضرر</dt><dd>{format(signal.stop)}</dd></div>
-              <div><dt>هدف</dt><dd>{format(signal.target)}</dd></div>
+              <div><dt>ورود مرجع</dt><dd>{level(signal.entry)}</dd></div>
+              <div><dt>حد ضرر</dt><dd>{level(signal.stop)}</dd></div>
+              <div><dt>هدف</dt><dd>{level(signal.target)}</dd></div>
             </dl>
             <p className="footnote">نسبت سود بالقوه به ریسک <bdi dir="ltr">{format(rewardRatio)}:1</bdi></p>
-            {data.signalExpiresAt && <p className="footnote">اعتبار ورود تا {date.format(data.signalExpiresAt)} تهران</p>}
+            {minuteSignal && <p className="footnote">هدف خالص مدل‌شده <bdi dir="ltr">{fa.format(signal.targetPips)}</bdi> پیپ</p>}
+            {signalExpiry && <p className="footnote">اعتبار ورود تا {date.format(signalExpiry)} تهران</p>}
           </> : <p className="inline-notice">{waitReason}</p>}
-          <p className="signal-time">زمان کندل تحلیل‌شده · {date.format(data.time)} تهران</p>
+          {signalTime && <p className="signal-time">زمان بسته‌شدن کندل تحلیل‌شده · {date.format(signalTime)} تهران</p>}
           <details className="signal-detail">
             <summary>جزئیات شرایط ورود</summary>
             <ul className="checks">{signal.checks.map(({ id, label, ok }) =>
@@ -298,14 +325,15 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
           </div>
           <p className="footnote">خالص و افت بر مبنای معاملات بسته‌شده و بر حسب دلار/اونس‌اند. هزینهٔ رفت‌وبرگشت هر معامله {format(data.cost)} دلار/اونس است.</p>
           {!data.historicalNewsCovered && <p className="inline-notice">پوشش تقویم برای کل دورهٔ بک‌تست موجود نیست. فیلتر فقط روی خبرهای ثبت‌شده اعمال شده.</p>}
-          <details>
+          {minuteSignal && <p className="footnote">آمار روش ۱ دقیقه‌ای در دفتر معاملات آزمایشی MT5 ثبت می‌شود. جدول بالا مربوط به روش‌های ۱۵ دقیقه‌ای است.</p>}
+          {selected && <details>
             <summary>آخرین معاملات شبیه‌سازی‌شدهٔ ردیف انتخابی</summary>
             {selected.recent.length ? <div className="scroll"><table>
               <thead><tr><th>ورود به وقت تهران</th><th>جهت</th><th>ورود</th><th>خروج</th><th>خالص</th></tr></thead>
               <tbody>{selected.recent.map(trade => <tr key={trade.t}><td>{date.format(trade.t)}</td><td>{action(trade.direction)}</td>
                 <td>{format(trade.entry)}</td><td>{format(trade.exit)}</td><td dir="ltr">{format(trade.pnl)}</td></tr>)}</tbody>
             </table></div> : <p className="footnote">در این بازه معامله‌ای ثبت نشد.</p>}
-          </details>
+          </details>}
         </section>
 
         <section className="panel calendar">
@@ -374,7 +402,7 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
         </form>
       </section>
 
-      {paperEnabled && <PaperPanel key={strategy + Number(oilFilter)} strategy={strategy} useOil={oilFilter} />}
+      {paperEnabled && <PaperPanel />}
       {!paperEnabled && (mode === 'online' || paper.length > 0) && <section className="panel paper">
         <div className="panel-head"><div><h2>ثبت آزمایشی سیگنال‌های آنلاین</h2><p>{strategies[strategy]} · {oilFilter ? 'با فیلتر نفت' : 'بدون فیلتر نفت'} · ذخیره در همین مرورگر</p></div></div>
         {selectedPaper.length > 0 ? <div className="scroll"><table>

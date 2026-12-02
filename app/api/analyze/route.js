@@ -1,6 +1,9 @@
+import { configuredPaperCost } from '../../../lib/paper-config.mjs';
+import { minuteUnavailable, scalpSignals } from '../../../lib/scalp.mjs';
+import { minuteStrategy } from '../../../lib/strategies.mjs';
 import { marketCalendar, NEWS_WINDOW } from '../../../lib/market-calendar.mjs';
 import { readPaper, updatePaper } from '../../../lib/paper-store.mjs';
-import { MT5BridgeError } from '../../../lib/mt5-bridge.mjs';
+import { assertMT5Clock, closedMT5Bars, MT5BridgeError, readMT5 } from '../../../lib/mt5-bridge.mjs';
 import { aggregate, analyze } from '../../../lib/engine.mjs';
 import { clipChart, MINUTE, QUARTER, demoData, officialCalendar, InputError, MarketDataError, marketData, parseCandles, parseNews } from '../../../lib/data.mjs';
 
@@ -51,6 +54,23 @@ export function GET() {
     ...demo, mode: 'demo', cost: 0.6, newsCovered: true,
     upcoming: officialCalendar.entries, events: [...demo.events, ...officialCalendar.entries].sort((a, b) => a.t - b.t),
   }));
+}
+
+async function onlineScalp(symbol, oil, events, covered) {
+  try {
+    const minute = await readMT5('minute');
+    const now = Date.now();
+    assertMT5Clock(minute.tickTime, now);
+    if (minute.symbol !== symbol || now - minute.tickTime >= 2 * MINUTE) {
+      return minuteUnavailable('در انتظار قیمت تازهٔ ۱ دقیقه‌ای برای نماد MT5.');
+    }
+    return scalpSignals({
+      bars: closedMT5Bars(minute.gold, MINUTE, now), point: minute.point, now,
+      events, covered, oil, cost: configuredPaperCost(), pipOverride: process.env.MT5_GOLD_PIP_SIZE,
+    });
+  } catch (error) {
+    return minuteUnavailable(error instanceof MT5BridgeError ? error.message : 'دادهٔ ۱ دقیقه‌ای MT5 در دسترس نیست.');
+  }
 }
 
 export async function POST(request) {
@@ -104,12 +124,16 @@ export async function POST(request) {
     }
     const { events, covered } = marketCalendar(custom, coverage, demo?.events);
     const time = demo?.now ?? now;
-    return result(analyze({
+    const analysis = analyze({
       ...series, mode, cost, now: time, events,
       newsCovered: covered(time - NEWS_WINDOW, time + NEWS_WINDOW),
       historicalNewsCovered: Boolean(demo) || covered(series.gold[Math.floor(series.gold.length * 0.7)].t, series.gold.at(-1).t),
       upcoming: events.filter(event => event.t >= time).slice(0, 12),
-    }));
+    });
+    if (series.provider === 'mt5') {
+      analysis.signals[minuteStrategy] = await onlineScalp(series.goldSymbol, analysis.oil, events, covered);
+    }
+    return result(analysis);
   } catch (error) {
     return Response.json({
       error: (error instanceof InputError || error instanceof MarketDataError || error instanceof MT5BridgeError) ? error.message : 'ارتباط با منبع داده برقرار نشد یا پردازش داده ناموفق بود.',

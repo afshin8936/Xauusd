@@ -1,3 +1,4 @@
+import { MT5BridgeError } from '../../../lib/mt5-bridge.mjs';
 import { aggregate, analyze } from '../../../lib/engine.mjs';
 import { clipChart, MINUTE, QUARTER, demoData, officialCalendar, InputError, MarketDataError, marketData, parseCandles, parseNews } from '../../../lib/data.mjs';
 
@@ -83,7 +84,7 @@ export async function POST(request) {
       } : { gold, oil };
     }
     if (series.gold.length < 420) {
-      if (mode === 'online') throw new MarketDataError('Twelve Data برای تحلیل، کمتر از ۴۲۰ کندل بستهٔ ۱۵ دقیقه‌ای طلا برگرداند.');
+      if (mode === 'online') throw new MarketDataError(`${series.provider === 'mt5' ? 'ترمینال MT5' : 'Twelve Data'} برای تحلیل کمتر از ۴۲۰ کندل بستهٔ ۱۵ دقیقه‌ای طلا برگرداند.`);
       throw new InputError('حداقل ۴۲۰ کندل کامل ۱۵ دقیقه‌ای طلا برای تحلیل لازم است. در حالت ۱ دقیقه‌ای، فایل باید دست‌کم ۶٬۳۰۰ کندل داشته باشد.');
     }
     const internalEvents = officialCalendar.entries.filter(
@@ -104,7 +105,7 @@ export async function POST(request) {
     }));
   } catch (error) {
     return Response.json({
-      error: (error instanceof InputError || error instanceof MarketDataError) ? error.message : 'ارتباط با منبع داده برقرار نشد یا پردازش داده ناموفق بود.',
-    }, { status: error instanceof InputError ? 400 : error instanceof MarketDataError ? error.status : 502 });
+      error: (error instanceof InputError || error instanceof MarketDataError || error instanceof MT5BridgeError) ? error.message : 'ارتباط با منبع داده برقرار نشد یا پردازش داده ناموفق بود.',
+    }, { status: error instanceof InputError ? 400 : (error instanceof MarketDataError || error instanceof MT5BridgeError) ? error.status : 502 });
   }
 }

@@ -1,9 +1,11 @@
+import { mt5Stream, usesMT5 } from '../../../../lib/mt5-bridge.mjs';
 import { goldStream } from '../../../../lib/gold-stream.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export function GET(request) {
+  const fromMT5 = usesMT5();
   const key = process.env.TWELVE_DATA_API_KEY?.trim();
   const encoder = new TextEncoder();
   let cleanup;
@@ -28,7 +30,7 @@ export function GET(request) {
       };
 
       write('retry: 3000\n\n');
-      if (!key) {
+      if (!key && !fromMT5) {
         emit('stream-status', { state: 'denied' });
         cleanup();
         return;
@@ -38,7 +40,7 @@ export function GET(request) {
         return;
       }
       request.signal.addEventListener('abort', cleanup, { once: true });
-      unsubscribe = goldStream.subscribe(key, emit);
+      unsubscribe = fromMT5 ? mt5Stream.subscribe(emit) : goldStream.subscribe(key, emit);
       if (closed) {
         unsubscribe();
         return;

@@ -184,7 +184,7 @@ export default function Dashboard({ initial, onlineConfigured }) {
       <section className="intro" id="market">
         <div><h1>داشبورد اونس جهانی</h1><p>{historical ? 'بازخوانی دادهٔ تاریخی' : 'تحلیل کندلی، نفت WTI و رویدادهای اقتصادی آمریکا'}</p></div>
         <div className="state"><span className={data.mode === 'online' && !outdated && !error ? 'live' : ''} />
-          {modes[data.mode]}{outdated ? ' · قدیمی' : ''}</div>
+          {data.provider === 'mt5' ? 'منبع آنلاین · MT5' : modes[data.mode]}{outdated ? ' · قدیمی' : ''}</div>
       </section>
       {data.mode === 'demo' && <div className="notice">قیمت‌ها و معاملات این نما از دادهٔ شبیه‌سازی‌شده‌اند.
         {mode === 'online' && busy ? ' در حال دریافت دادهٔ آنلاین…' : <a href="#source">انتخاب دادهٔ واقعی</a>}</div>}
@@ -203,7 +203,7 @@ export default function Dashboard({ initial, onlineConfigured }) {
       <div className="market-grid">
         <section className="panel graph">
           <div className="panel-head">
-            <div><h2>نمودار قیمت</h2>{chartClose !== null && <p>بسته‌شدن آخرین کندل · {date.format(chartClose)} تهران</p>}</div>
+            <div><h2>نمودار قیمت</h2>{data.provider === 'mt5' && <p>قیمت و کندل از MT5 · <bdi>{data.goldSymbol}</bdi></p>}{chartClose !== null && <p>بسته‌شدن آخرین کندل · {date.format(chartClose)} تهران</p>}</div>
             <div className="segments" aria-label="تایم‌فریم">
               {Object.entries(timeframes).map(([value, name]) =>
                 <button key={value} type="button" aria-pressed={value === timeframe} onClick={() => { setTimeframe(value); savePreference(timeframeKey, value); }}>{name}</button>)}
@@ -214,7 +214,7 @@ export default function Dashboard({ initial, onlineConfigured }) {
               <span className={streamStatus === 'live' ? 'positive' : ''} role="status">{{
                 connecting: 'در حال اتصال به قیمت لحظه‌ای…',
                 waiting: 'در انتظار قیمت جدید',
-                live: 'قیمت لحظه‌ای طلا',
+                live: data.provider === 'mt5' ? 'کندل زندهٔ MT5' : 'قیمت لحظه‌ای طلا',
                 reconnecting: 'اتصال لحظه‌ای قطع شد. در حال تلاش دوباره…',
                 denied: 'اشتراک لحظه‌ای طلا پذیرفته نشد. دسترسی حساب و اتصال باز Playground را بررسی کنید.',
               }[streamStatus]}</span>

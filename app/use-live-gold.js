@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { appendTick } from '../lib/live-candles.mjs';
+import { appendTick, updateNativeBar } from '../lib/live-candles.mjs';
 
 const empty = { status: 'connecting', bars: [] };
 
@@ -22,6 +22,10 @@ export function useLiveGold(active) {
         status: 'live',
         bars: appendTick(previous.bars, tick),
       }));
+    });
+    source.addEventListener('bar', event => {
+      const bar = JSON.parse(event.data);
+      setState(previous => ({ status: 'live', bars: updateNativeBar(previous.bars, bar) }));
     });
     source.onerror = () => {
       setState(previous => ({ ...previous, status: 'reconnecting' }));

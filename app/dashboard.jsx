@@ -259,6 +259,8 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
               {entryStrategies[setup.id]} <span className={setup.confirmed ? 'positive' : ''}>{setup.confirmed ? 'تأیید شد' : 'تأیید نشد'}</span>
             </li>)}</ul>
           </div>}
+          {strategy === 'nodeHunt' && <p className="footnote">روش آزمایشی · مقایسه در بک‌تست و دفتر MT5</p>}
+          {signal.zone && <p className="footnote">ناحیهٔ گره <bdi dir="ltr">{format(signal.zone.low)} – {format(signal.zone.high)}</bdi></p>}
           {signalDirection ? <>
             <dl className="levels">
               <div><dt>ورود مرجع</dt><dd>{format(signal.entry)}</dd></div>

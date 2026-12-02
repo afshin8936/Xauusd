@@ -2,14 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Chart from './chart';
 import PaperPanel from './paper-panel';
-import { useLiveGold } from './use-live-gold';
-import { entryStrategies, minuteStrategy, quarterStrategies, signalTimeframes, strategies } from '../lib/strategies.mjs';
-import { mergeMinuteChart } from '../lib/live-candles.mjs';
-import { useMinuteChart } from './use-minute-chart';
+import SignalAlerts from './signal-alerts';
+import TradePlanner from './trade-planner';
+import { entryStrategies, signalTimeframes, strategies, strategyByFrame } from '../lib/strategies.mjs';
 
 const prices = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fa = new Intl.NumberFormat('fa-IR');
-const smallPrice = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 });
 const noSignal = { direction: 0, checks: [] };
 const date = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'medium', timeStyle: 'short' });
 const shortDate = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'medium' });
@@ -18,8 +16,8 @@ const directionLabel = value => value === 1 ? 'صعودی' : value === -1 ? 'ن�
 const action = value => value === 1 ? 'خرید' : value === -1 ? 'فروش' : 'انتظار';
 const tone = value => value === 1 ? 'positive' : value === -1 ? 'negative' : 'neutral';
 const modes = { demo: 'دادهٔ آزمایشی', import: 'فایل تاریخی', online: 'منبع آنلاین' };
-const timeframes = { '1m': '۱ دقیقه', '15m': '۱۵ دقیقه', '1h': '۱ ساعت', '4h': '۴ ساعت' };
-const storageKey = 'xau-gold-desk-paper-v1';
+const timeframes = { ...signalTimeframes, '1h': '۱ ساعت', '4h': '۴ ساعت' };
+const storageKey = 'xau-gold-desk-paper-v2';
 const timeframeKey = 'xau-chart-timeframe';
 const autoKey = 'xau-online-auto';
 
@@ -30,7 +28,6 @@ function savePreference(key, value) {
 export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
   const [data, setData] = useState(initial);
   const [mode, setMode] = useState(onlineConfigured ? 'online' : 'demo');
-  const [quarterStrategy, setQuarterStrategy] = useState('combined');
   const [signalFrame, setSignalFrame] = useState('15m');
   const [oilFilter, setOilFilter] = useState(true);
   const [timeframe, setTimeframe] = useState('15m');
@@ -44,12 +41,10 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
   const lastRequest = useRef(null);
   const inFlight = useRef(false);
   const started = useRef(false);
-  const supportsMinuteSignals = data.provider === 'mt5' && data.mode === 'online';
-  const minuteSignal = supportsMinuteSignals && signalFrame === '1m';
-  const strategy = minuteSignal ? minuteStrategy : quarterStrategy;
-  const onlineMinute = data.mode === 'online' && timeframe === '1m';
-  const minute = useMinuteChart(onlineMinute, onlineMinute);
-  const goldLive = useLiveGold(onlineMinute);
+  const mt5 = data.provider === 'mt5' && data.mode === 'online';
+  const frame = mt5 ? signalFrame : '15m';
+  const strategy = strategyByFrame[frame];
+  const shortSignal = frame !== '15m';
 
   const run = useCallback(async (payload, background = false) => {
     if (inFlight.current) return;
@@ -62,7 +57,7 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'تحلیل انجام نشد.');
-      lastRequest.current = payload;
+      lastRequest.current = result.provider === 'mt5' ? { mode: payload.mode, cost: payload.cost } : payload;
       setClock(Date.now());
       setData(result);
     } catch (issue) {
@@ -77,6 +72,7 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
     if (started.current) return;
     started.current = true;
     try {
+      localStorage.removeItem('xau-gold-desk-paper-v1');
       const savedTimeframe = localStorage.getItem(timeframeKey);
       if (Object.hasOwn(timeframes, savedTimeframe)) setTimeframe(savedTimeframe);
       setAuto(localStorage.getItem(autoKey) === 'true');
@@ -85,12 +81,12 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
   }, [initial.cost, onlineConfigured, run]);
 
   useEffect(() => {
-    if ((!auto && !minuteSignal) || mode !== 'online' || data.mode !== 'online') return;
+    if ((!auto && !mt5) || mode !== 'online' || data.mode !== 'online') return;
     const interval = setInterval(() => {
       if (!document.hidden && lastRequest.current?.mode === 'online') run(lastRequest.current, true);
-    }, minuteSignal ? 20_000 : 60_000);
+    }, mt5 ? 15_000 : 60_000);
     return () => clearInterval(interval);
-  }, [auto, minuteSignal, mode, data.mode, run]);
+  }, [auto, mt5, mode, data.mode, run]);
 
   useEffect(() => {
     if (data.mode !== 'online') return;
@@ -111,7 +107,7 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
     try { saved = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch {}
     if (!Array.isArray(saved)) saved = [];
     if (data.mode === 'online') {
-      const next = Object.entries(data.signals).flatMap(([name, variants]) =>
+      const next = Object.entries(data.signals).filter(([id]) => id === 'combined').flatMap(([name, variants]) =>
         Object.entries(variants).filter(([, value]) => value.direction).map(([oil, value]) => ({
           ...value, t: data.time, name, oil, id: [data.time, name, oil].join('/'),
         })));
@@ -144,11 +140,11 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
   }
 
   const signal = data.signals[strategy]?.[Number(oilFilter)] ?? noSignal;
-  const signalTime = minuteSignal ? signal.signalAt : data.time;
-  const signalExpiry = minuteSignal ? signal.expiresAt : data.signalExpiresAt;
+  const signalTime = shortSignal ? signal.signalAt : data.time;
+  const signalExpiry = shortSignal ? signal.expiresAt : data.signalExpiresAt;
   const selected = data.tests.find(test => test.strategy === strategy && test.useOil === oilFilter);
   const outdated = data.stale || (data.signalExpiresAt != null && clock >= data.signalExpiresAt);
-  const signalOutdated = minuteSignal ? signalExpiry != null && clock >= signalExpiry : outdated;
+  const signalOutdated = shortSignal ? signalExpiry != null && clock >= signalExpiry : outdated;
   const approachingEvent = data.mode === 'online' && data.upcoming.find(event => Math.abs(event.t - clock) <= 30 * 60_000);
   const signalValid = !(data.mode === 'online' && (error || signalOutdated || approachingEvent));
   const signalDirection = signalValid ? signal.direction : 0;
@@ -156,28 +152,22 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
     trend: 'روندهای ۱ و ۴ ساعته هم‌جهت نیستند یا دادهٔ کافی وجود ندارد.',
     setup: 'الگوی ورود روی آخرین کندل بستهٔ ۱۵ دقیقه تأیید نشد.',
     freshness: 'آخرین کندل ۱۵ دقیقه‌ای قدیمی است.',
-    minuteFreshness: 'آخرین کندل ۱ دقیقه‌ای قدیمی است.',
-    pipSize: 'اندازهٔ پیپ مشخص نیست. رابط MT5 را به‌روز کنید یا MT5_GOLD_PIP_SIZE را تنظیم کنید.',
+    intradayFreshness: 'آخرین کندل این تایم‌فریم قدیمی است.',
   };
-  const failed = signal.checks.find(check => check.id !== 'setup' && check.id !== 'minuteSetup' && !check.ok) ??
+  const failed = signal.checks.find(check => check.id !== 'setup' && check.id !== 'intradaySetup' && !check.ok) ??
     signal.checks.find(check => !check.ok);
   const waitReason = approachingEvent ? 'توقف سیگنال در بازهٔ ' + approachingEvent.title :
-    signalOutdated ? (minuteSignal ? blockers.minuteFreshness : blockers.freshness) :
+    signalOutdated ? (shortSignal ? blockers.intradayFreshness : blockers.freshness) :
     !signalValid ? 'دادهٔ تازه از منبع آنلاین دریافت نشد.' :
     (blockers[failed?.id] ?? failed?.label ?? 'شرایط ورود کامل نشده است.');
-  const level = minuteSignal ? value => smallPrice.format(value) : format;
   const risk = signalDirection ? Math.abs(signal.entry - signal.stop) : 0;
   const rewardRatio = risk > 0 ? Math.abs(signal.target - signal.entry) / risk : null;
   const selectedPaper = paper.filter(row => row.name === strategy && row.oil === String(Number(oilFilter)));
-  const confirmedChart = onlineMinute ? minute.chart : data.charts[timeframe];
-  const chart = onlineMinute ? mergeMinuteChart(confirmedChart, goldLive.bars) : confirmedChart;
-  const chartCandle = confirmedChart?.gold.at(-1);
-  const chartClose = chartCandle ? chartCandle.t + confirmedChart.span : null;
-  const lastQuote = goldLive.bars.at(-1);
-  const streamStatus = goldLive.status === 'live' && lastQuote && clock - lastQuote.tickTime >= 60_000
-    ? 'waiting' : goldLive.status;
+  const chartFrame = mt5 || !['5m', '10m'].includes(timeframe) ? timeframe : '15m';
+  const chart = data.charts[chartFrame];
+  const chartCandle = chart?.gold.at(-1);
+  const chartClose = chartCandle ? chartCandle.t + chart.span : null;
   const hasChartOil = Boolean(chart?.oil.length);
-  const chartDelayed = onlineMinute && chartClose !== null && clock - chartClose >= 2 * chart.span;
   const historical = data.mode === 'import';
 
   return <main>
@@ -188,7 +178,7 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
           <span><strong>میز طلا</strong><small>اونس جهانی و نفت خام</small></span>
         </a>
         <nav aria-label="بخش‌های داشبورد">
-          <a href="#market">بازار</a><a href="#backtest">بک‌تست</a><a href="#source">منبع داده</a>
+          <a href="#market">بازار</a><a href="#trade-plan">برنامهٔ معامله</a><a href="#backtest">بک‌تست</a><a href="#source">منبع داده</a>
         </nav>
         <span className="market-chip" dir="ltr">XAU / USD</span>
       </div>
@@ -219,47 +209,25 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
           <div className="panel-head">
             <div><h2>نمودار قیمت</h2>{data.provider === 'mt5' && <p>قیمت و کندل از MT5 · <bdi>{data.goldSymbol}</bdi></p>}{chartClose !== null && <p>بسته‌شدن آخرین کندل · {date.format(chartClose)} تهران</p>}</div>
             <div className="segments" aria-label="تایم‌فریم">
-              {Object.entries(timeframes).map(([value, name]) =>
-                <button key={value} type="button" aria-pressed={value === timeframe} onClick={() => { setTimeframe(value); savePreference(timeframeKey, value); }}>{name}</button>)}
+              {Object.entries(timeframes).filter(([id]) => mt5 || !['5m', '10m'].includes(id)).map(([value, name]) =>
+                <button key={value} type="button" aria-pressed={value === chartFrame} onClick={() => { setTimeframe(value); savePreference(timeframeKey, value); }}>{name}</button>)}
             </div>
           </div>
-          {data.provider === 'mt5' && !onlineMinute && <p className="footnote">برای دیدن حرکت لحظه‌ای، تایم‌فریم ۱ دقیقه را انتخاب کنید.</p>}
-          {onlineMinute && <>
-            <div className="stream-info">
-              <span className={streamStatus === 'live' ? 'positive' : ''} role="status">{{
-                connecting: 'در حال اتصال به قیمت لحظه‌ای…',
-                waiting: 'در انتظار قیمت جدید',
-                'clock-ahead': 'زمان قیمت MT5 از UTC جلوتر است. تنظیم اختلاف ساعت رابط MT5 را بررسی کنید.',
-                live: data.provider === 'mt5' ? 'کندل زندهٔ MT5' : 'قیمت لحظه‌ای طلا',
-                reconnecting: 'اتصال لحظه‌ای قطع شد. در حال تلاش دوباره…',
-                denied: 'اشتراک لحظه‌ای طلا پذیرفته نشد. دسترسی حساب و اتصال باز Playground را بررسی کنید.',
-              }[streamStatus]}</span>
-              {lastQuote && <><strong dir="ltr">{format(lastQuote.close)}</strong>
-                <time dateTime={new Date(lastQuote.tickTime).toISOString()}>{date.format(lastQuote.tickTime)} تهران</time></>}
-            </div>
-            <button type="button" className="chart-refresh" onClick={minute.refresh} disabled={minute.busy}>
-              {minute.busy ? 'در حال دریافت…' : 'تازه‌سازی نمودار ۱ دقیقه‌ای'}
-            </button>
-            {minute.error && <p className="inline-notice" role="alert">{minute.error}</p>}
-            {chartDelayed && <p className="inline-notice">آخرین کندل ۱ دقیقه‌ای با تأخیر است. زمان بسته‌شدن را بررسی کنید.</p>}
-          </>}
           {chartCandle ? <>
-            <Chart key={timeframe} timeframe={timeframe} data={chart} showOil={showOil && hasChartOil} />
+            <Chart key={chartFrame} timeframe={chartFrame} data={chart} showOil={showOil && hasChartOil} />
             <div className="chart-foot">
               <span><i className="color-key" /> طلا · دلار/اونس</span>
               <label><input type="checkbox" checked={showOil && hasChartOil} disabled={!hasChartOil} onChange={event => setShowOil(event.target.checked)} />
                 <i className="color-key oil" /> نفت WTI · دلار/بشکه{!hasChartOil && ' · داده موجود نیست'}</label>
             </div>
-          </> : <p className="chart-empty" role="status">{onlineMinute
-            ? (minute.error ? 'نمودار ۱ دقیقه‌ای در دسترس نیست.' : 'در حال دریافت کندل‌های ۱ دقیقه‌ای…')
-            : timeframe === '1m' ? 'برای نمایش این بازه، در بخش منبع داده فایل CSV با کندل‌های ۱ دقیقه‌ای وارد کنید.' : 'کندل کامل برای این بازه موجود نیست.'}</p>}
+          </> : <p className="chart-empty" role="status">کندل کامل برای این بازه موجود نیست.</p>}
         </section>
 
         <section className="panel signal">
-          <div className="panel-head"><div><h2>{historical ? 'سیگنال آخرین کندل تاریخی' : 'وضعیت سیگنال'}</h2><p>{data.mode === 'demo' ? 'نتیجهٔ آزمایشی' : modes[data.mode]} · کندل بستهٔ {signalTimeframes[minuteSignal ? '1m' : '15m']}</p></div></div>
+          <div className="panel-head"><div><h2>{historical ? 'سیگنال آخرین کندل تاریخی' : 'وضعیت سیگنال'}</h2><p>{data.mode === 'demo' ? 'نتیجهٔ آزمایشی' : modes[data.mode]} · کندل بستهٔ {signalTimeframes[frame]}</p></div></div>
           <div className={'signal-badge ' + tone(signalDirection)}>{action(signalDirection)}</div>
           <div className="signal-controls">
-            {supportsMinuteSignals && <label className="field">تایم‌فریم سیگنال
+            {mt5 && <label className="field">تایم‌فریم سیگنال
               <select value={signalFrame} onChange={event => {
                 const frame = event.target.value;
                 setSignalFrame(frame);
@@ -268,11 +236,6 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
               }}>{Object.entries(signalTimeframes).map(([id, title]) =>
                 <option key={id} value={id}>{title}</option>)}</select>
             </label>}
-            <label className="field">روش سیگنال
-              <select value={strategy} onChange={event => setQuarterStrategy(event.target.value)}>{Object.entries(minuteSignal ?
-                { [minuteStrategy]: strategies[minuteStrategy] } : quarterStrategies).map(([id, title]) =>
-                <option key={id} value={id}>{title}</option>)}</select>
-            </label>
             <label className="toggle"><input checked={oilFilter} type="checkbox" onChange={event => setOilFilter(event.target.checked)} /> فیلتر نفت WTI</label>
           </div>
           {signal.setups && <div className="signal-votes">
@@ -281,20 +244,15 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
               {entryStrategies[setup.id]} <span className={setup.confirmed ? 'positive' : ''}>{setup.confirmed ? 'تأیید شد' : 'تأیید نشد'}</span>
             </li>)}</ul>
           </div>}
-          {strategy === 'nodeHunt' && <p className="footnote">روش آزمایشی · مقایسه در بک‌تست و دفتر MT5</p>}
-          {minuteSignal && <p className="footnote">روش آزمایشی · حداقل هدف خالص ۵۰ پیپ در شبیه‌سازی
-            {signal.pipSize && <> · هر پیپ <bdi dir="ltr">{smallPrice.format(signal.pipSize)}</bdi> دلار/اونس</>}
-            {signal.cost != null && <> · هزینهٔ مبنا <bdi dir="ltr">{format(signal.cost)}</bdi> دلار/اونس</>}
-          </p>}
-          {signal.zone && <p className="footnote">ناحیهٔ گره <bdi dir="ltr">{format(signal.zone.low)} – {format(signal.zone.high)}</bdi></p>}
+          <p className="footnote">{strategies[strategy]}</p>
+          {paperEnabled && <SignalAlerts oilFilter={oilFilter} />}
           {signalDirection ? <>
             <dl className="levels">
-              <div><dt>ورود مرجع</dt><dd>{level(signal.entry)}</dd></div>
-              <div><dt>حد ضرر</dt><dd>{level(signal.stop)}</dd></div>
-              <div><dt>هدف</dt><dd>{level(signal.target)}</dd></div>
+              <div><dt>ورود مرجع</dt><dd>{format(signal.entry)}</dd></div>
+              <div><dt>حد ضرر</dt><dd>{format(signal.stop)}</dd></div>
+              <div><dt>هدف</dt><dd>{format(signal.target)}</dd></div>
             </dl>
             <p className="footnote">نسبت سود بالقوه به ریسک <bdi dir="ltr">{format(rewardRatio)}:1</bdi></p>
-            {minuteSignal && <p className="footnote">هدف خالص مدل‌شده <bdi dir="ltr">{fa.format(signal.targetPips)}</bdi> پیپ</p>}
             {signalExpiry && <p className="footnote">اعتبار ورود تا {date.format(signalExpiry)} تهران</p>}
           </> : <p className="inline-notice">{waitReason}</p>}
           {signalTime && <p className="signal-time">زمان بسته‌شدن کندل تحلیل‌شده · {date.format(signalTime)} تهران</p>}
@@ -306,14 +264,17 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
         </section>
       </div>
 
+      <TradePlanner contract={data.contract} cost={data.paperCost ?? data.cost}
+        signal={signalDirection && mt5 ? signal : null} />
+
       <div className="details-grid">
         <section className="panel results" id="backtest">
           <div className="panel-head">
-            <div><h2>مقایسهٔ استراتژی‌ها</h2><p>۳۰٪ پایانی داده‌ها · {shortDate.format(data.from)} تا {shortDate.format(data.to)}</p></div>
+            <div><h2>بک‌تست روش ۱۵ دقیقه</h2><p>۳۰٪ پایانی داده‌ها · {shortDate.format(data.from)} تا {shortDate.format(data.to)}</p></div>
           </div>
           <div className="scroll">
             <table><thead><tr><th>استراتژی</th><th>نفت</th><th>معامله</th><th>درصد برد</th><th>خالص</th><th>افت بیشینه</th></tr></thead>
-              <tbody>{data.tests.map(test => {
+              <tbody>{data.tests.filter(test => test.strategy === 'combined').map(test => {
                 const active = selected === test;
                 return <tr key={test.strategy + test.useOil} className={active ? 'selected' : ''}>
                   <th scope="row">{strategies[test.strategy]}</th><td>{test.useOil ? 'با فیلتر' : 'بدون فیلتر'}</td>
@@ -325,7 +286,7 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
           </div>
           <p className="footnote">خالص و افت بر مبنای معاملات بسته‌شده و بر حسب دلار/اونس‌اند. هزینهٔ رفت‌وبرگشت هر معامله {format(data.cost)} دلار/اونس است.</p>
           {!data.historicalNewsCovered && <p className="inline-notice">پوشش تقویم برای کل دورهٔ بک‌تست موجود نیست. فیلتر فقط روی خبرهای ثبت‌شده اعمال شده.</p>}
-          {minuteSignal && <p className="footnote">آمار روش ۱ دقیقه‌ای در دفتر معاملات آزمایشی MT5 ثبت می‌شود. جدول بالا مربوط به روش‌های ۱۵ دقیقه‌ای است.</p>}
+          {shortSignal && <p className="footnote">نتیجهٔ روش‌های ۵ و ۱۰ دقیقه در دفتر معاملات آزمایشی MT5 ثبت می‌شود.</p>}
           {selected && <details>
             <summary>آخرین معاملات شبیه‌سازی‌شدهٔ ردیف انتخابی</summary>
             {selected.recent.length ? <div className="scroll"><table>
@@ -396,7 +357,7 @@ export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
             </>}
           </div>
           {mode === 'import' && <p className="footnote">ستون‌های قیمت <code dir="ltr">time,open,high,low,close</code> و ستون‌های خبر <code dir="ltr">time,title</code>. زمان کندل، آغاز بازه همراه با منطقهٔ زمانی است.</p>}
-          {mode === 'online' && <label className="toggle"><input type="checkbox" checked={auto} onChange={event => { setAuto(event.target.checked); savePreference(autoKey, String(event.target.checked)); }} /> تازه‌سازی هر دقیقه در زبانهٔ فعال</label>}
+          {mode === 'online' && !mt5 && <label className="toggle"><input type="checkbox" checked={auto} onChange={event => { setAuto(event.target.checked); savePreference(autoKey, String(event.target.checked)); }} /> تازه‌سازی هر دقیقه در زبانهٔ فعال</label>}
           <button className="primary" type="submit" disabled={busy}>{busy ? 'در حال تحلیل…' : 'اجرای تحلیل'}</button>
           {mode !== 'online' && error && <p className="error" role="alert">{error}</p>}
         </form>

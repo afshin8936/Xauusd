@@ -54,8 +54,15 @@ def minute_chart(symbol, oil_symbol, offset):
             oil = read_rates(oil_symbol, mt5.TIMEFRAME_M1, 480, offset)
         except BridgeError:
             pass
-    point = getattr(mt5.symbol_info(symbol), "point", 0)
-    return {"symbol": symbol, "gold": gold, "oil": oil, "point": point,
+    info = mt5.symbol_info(symbol)
+    contract = {
+        "size": getattr(info, "trade_contract_size", 0),
+        "currency": getattr(info, "currency_profit", ""),
+        "min": getattr(info, "volume_min", 0),
+        "max": getattr(info, "volume_max", 0),
+        "step": getattr(info, "volume_step", 0),
+    }
+    return {"symbol": symbol, "gold": gold, "oil": oil, "contract": contract,
             "tickTime": read_tick_time(symbol, offset)}
 
 

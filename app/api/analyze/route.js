@@ -1,9 +1,9 @@
+import { strategies } from '../../../lib/strategies.mjs';
 import { configuredPaperCost } from '../../../lib/paper-config.mjs';
-import { minuteUnavailable, scalpSignals } from '../../../lib/scalp.mjs';
-import { minuteStrategy } from '../../../lib/strategies.mjs';
+import { intradayCharts, intradaySignals, readIntraday, waitingIntraday } from '../../../lib/intraday.mjs';
 import { marketCalendar, NEWS_WINDOW } from '../../../lib/market-calendar.mjs';
 import { readPaper, updatePaper } from '../../../lib/paper-store.mjs';
-import { assertMT5Clock, closedMT5Bars, MT5BridgeError, readMT5 } from '../../../lib/mt5-bridge.mjs';
+import { MT5BridgeError } from '../../../lib/mt5-bridge.mjs';
 import { aggregate, analyze } from '../../../lib/engine.mjs';
 import { clipChart, MINUTE, QUARTER, demoData, officialCalendar, InputError, MarketDataError, marketData, parseCandles, parseNews } from '../../../lib/data.mjs';
 
@@ -45,6 +45,8 @@ function dateBoundary(input) {
 }
 
 function result(data) {
+  data.signals = Object.fromEntries(Object.entries(data.signals).filter(([id]) => Object.hasOwn(strategies, id)));
+  data.tests = data.tests.filter(test => test.strategy === 'combined');
   return Response.json(data, { headers: { 'Cache-Control': 'no-store' } });
 }
 
@@ -56,20 +58,22 @@ export function GET() {
   }));
 }
 
-async function onlineScalp(symbol, oil, events, covered) {
+async function addIntraday(analysis, events, covered) {
   try {
-    const minute = await readMT5('minute');
-    const now = Date.now();
-    assertMT5Clock(minute.tickTime, now);
-    if (minute.symbol !== symbol || now - minute.tickTime >= 2 * MINUTE) {
-      return minuteUnavailable('در انتظار قیمت تازهٔ ۱ دقیقه‌ای برای نماد MT5.');
+    const { payload, gold, oil, now } = await readIntraday();
+    if (payload.symbol !== analysis.goldSymbol) {
+      throw new MT5BridgeError('نماد نمودار با نماد تحلیل MT5 یکسان نیست.');
     }
-    return scalpSignals({
-      bars: closedMT5Bars(minute.gold, MINUTE, now), point: minute.point, now,
-      events, covered, oil, cost: configuredPaperCost(), pipOverride: process.env.MT5_GOLD_PIP_SIZE,
-    });
+    const cost = configuredPaperCost();
+    analysis.contract = payload.contract ?? null;
+    analysis.paperCost = cost;
+    Object.assign(analysis.charts, intradayCharts(gold, oil));
+    Object.assign(analysis.signals, now - payload.tickTime < 2 * MINUTE ?
+      intradaySignals({ gold, now, events, covered, oil: analysis.oil, cost }) :
+      waitingIntraday('در انتظار قیمت تازه از MT5.'));
   } catch (error) {
-    return minuteUnavailable(error instanceof MT5BridgeError ? error.message : 'دادهٔ ۱ دقیقه‌ای MT5 در دسترس نیست.');
+    Object.assign(analysis.signals, waitingIntraday(error instanceof MT5BridgeError ?
+      error.message : 'دادهٔ کوتاه‌مدت MT5 در دسترس نیست.'));
   }
 }
 
@@ -131,7 +135,7 @@ export async function POST(request) {
       upcoming: events.filter(event => event.t >= time).slice(0, 12),
     });
     if (series.provider === 'mt5') {
-      analysis.signals[minuteStrategy] = await onlineScalp(series.goldSymbol, analysis.oil, events, covered);
+      await addIntraday(analysis, events, covered);
     }
     return result(analysis);
   } catch (error) {

@@ -140,14 +140,13 @@ export default function PaperPanel() {
       <h3 className="paper-detail-title">ریز سیگنال‌ها و معاملات</h3>
       {book.trades.length > 0 ? <>
         <div className="scroll"><table>
-          <thead><tr><th>زمان سیگنال</th><th>زمان خروج</th><th>نماد و جهت</th><th>روش و نفت</th><th>وضعیت</th><th>ورود</th><th>حد ضرر</th><th>هدف</th><th>خروج</th><th>هزینه</th><th>خالص دلار/اونس</th><th>خالص پیپ</th></tr></thead>
+          <thead><tr><th>زمان سیگنال</th><th>زمان خروج</th><th>نماد و جهت</th><th>روش و نفت</th><th>وضعیت</th><th>ورود</th><th>حد ضرر</th><th>هدف</th><th>خروج</th><th>هزینه</th><th>خالص دلار/اونس</th></tr></thead>
           <tbody>{book.trades.map(row => <tr key={row.id}>
             <td>{time.format(row.signalAt)}</td><td>{row.closedAt ? time.format(row.closedAt) : '—'}</td>
             <td><bdi>{row.symbol}</bdi> · {row.direction > 0 ? 'خرید' : 'فروش'}</td>
             <td>{strategies[row.strategy] ?? row.strategy} · {signalTimeframes[strategyTimeframe(row.strategy)]} · {row.useOil ? 'با نفت' : 'بدون نفت'}</td>
             <td>{statuses[row.status]}{reasons[row.reason] && ' · ' + reasons[row.reason]}</td>
             {[row.entry, row.stop, row.target, row.exit, row.cost, row.pnl].map((value, i) => <td key={i} dir="ltr">{quote(value)}</td>)}
-            <td dir="ltr">{row.pipSize && row.pnl != null ? quote(row.pnl / row.pipSize) : '—'}</td>
           </tr>)}</tbody>
         </table></div>
         {book.pagination.pages > 1 && <div className="paper-pagination">

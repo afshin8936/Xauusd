@@ -11,24 +11,24 @@ class BridgeError(Exception):
     pass
 
 
-def read_rates(symbol, timeframe, count):
+def read_rates(symbol, timeframe, count, offset):
     quotes = mt5.copy_rates_from_pos(symbol, timeframe, 0, count)
     if quotes is None or len(quotes) == 0:
         raise BridgeError(f"No bars for {symbol}: {mt5.last_error()}")
     return [
-        {"t": int(bar["time"]) * 1000, **{
+        {"t": int(bar["time"]) * 1000 - offset, **{
             key: float(bar[key]) for key in ("open", "high", "low", "close")
         }}
         for bar in quotes
     ]
 
 
-def market(symbol, oil_symbol):
+def market(symbol, oil_symbol, offset):
     def series(name):
         return {
-            "quarter": read_rates(name, mt5.TIMEFRAME_M15, 5000),
-            "hour": read_rates(name, mt5.TIMEFRAME_H1, 1500),
-            "fourHours": read_rates(name, mt5.TIMEFRAME_H4, 400),
+            "quarter": read_rates(name, mt5.TIMEFRAME_M15, 5000, offset),
+            "hour": read_rates(name, mt5.TIMEFRAME_H1, 1500, offset),
+            "fourHours": read_rates(name, mt5.TIMEFRAME_H4, 400, offset),
         }
 
     gold = series(symbol)
@@ -38,33 +38,38 @@ def market(symbol, oil_symbol):
             oil = series(oil_symbol)
         except BridgeError:
             pass
-    return {"symbol": symbol, "gold": gold, "oilSymbol": oil_symbol, "oil": oil}
+    return {"symbol": symbol, "gold": gold, "oilSymbol": oil_symbol, "oil": oil,
+            "tickTime": read_tick_time(symbol, offset)}
 
 
-def minute_chart(symbol, oil_symbol):
-    gold = read_rates(symbol, mt5.TIMEFRAME_M1, 480)
+def minute_chart(symbol, oil_symbol, offset):
+    gold = read_rates(symbol, mt5.TIMEFRAME_M1, 480, offset)
     oil = []
     if oil_symbol:
         try:
-            oil = read_rates(oil_symbol, mt5.TIMEFRAME_M1, 480)
+            oil = read_rates(oil_symbol, mt5.TIMEFRAME_M1, 480, offset)
         except BridgeError:
             pass
-    return {"gold": gold, "oil": oil}
+    return {"gold": gold, "oil": oil, "tickTime": read_tick_time(symbol, offset)}
 
 
-def current_bar(symbol):
-    bar = read_rates(symbol, mt5.TIMEFRAME_M1, 1)[0]
+def read_tick_time(symbol, offset):
     tick = mt5.symbol_info_tick(symbol)
     if tick is None:
         raise BridgeError(f"No ticks for {symbol}: {mt5.last_error()}")
-    return {"bar": bar, "tickTime": int(tick.time_msc or tick.time * 1000)}
+    return int(tick.time_msc or tick.time * 1000) - offset
 
 
-def handler_for(symbol, oil_symbol):
+def current_bar(symbol, offset):
+    bar = read_rates(symbol, mt5.TIMEFRAME_M1, 1, offset)[0]
+    return {"bar": bar, "tickTime": read_tick_time(symbol, offset)}
+
+
+def handler_for(symbol, oil_symbol, offset):
     routes = {
-        "/market": lambda: market(symbol, oil_symbol),
-        "/minute": lambda: minute_chart(symbol, oil_symbol),
-        "/current": lambda: current_bar(symbol),
+        "/market": lambda: market(symbol, oil_symbol, offset),
+        "/minute": lambda: minute_chart(symbol, oil_symbol, offset),
+        "/current": lambda: current_bar(symbol, offset),
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -113,7 +118,12 @@ def main():
     parser.add_argument("--oil-symbol", help="Optional exact WTI symbol in MT5 Market Watch")
     parser.add_argument("--terminal", help="Full path to terminal64.exe when multiple terminals are installed")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--server-offset-minutes", type=int, default=0,
+                        help="Minutes to subtract if MT5 encodes broker wall time as UTC")
     options = parser.parse_args()
+    if not -840 <= options.server_offset_minutes <= 840:
+        parser.error("--server-offset-minutes must be between -840 and 840")
+    offset = options.server_offset_minutes * 60_000
     args = [options.terminal] if options.terminal else []
     if not mt5.initialize(*args, timeout=10000):
         parser.exit(1, f"Could not connect to MT5: {mt5.last_error()}\n")
@@ -126,7 +136,7 @@ def main():
                 instrument = mt5.symbol_info(name)
                 if instrument is None or not instrument.select:
                     parser.exit(1, f"Use the exact symbol in MT5 Market Watch: {name}\n")
-        with HTTPServer(("127.0.0.1", options.port), handler_for(options.symbol, options.oil_symbol)) as server:
+        with HTTPServer(("127.0.0.1", options.port), handler_for(options.symbol, options.oil_symbol, offset)) as server:
             account = mt5.account_info()
             server_name = account.server if account else "MT5"
             print(f"Reading {options.symbol} from {server_name} on http://127.0.0.1:{options.port}", flush=True)

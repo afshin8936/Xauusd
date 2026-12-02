@@ -209,11 +209,13 @@ export default function Dashboard({ initial, onlineConfigured }) {
                 <button key={value} type="button" aria-pressed={value === timeframe} onClick={() => { setTimeframe(value); savePreference(timeframeKey, value); }}>{name}</button>)}
             </div>
           </div>
+          {data.provider === 'mt5' && !onlineMinute && <p className="footnote">برای دیدن حرکت لحظه‌ای، تایم‌فریم ۱ دقیقه را انتخاب کنید.</p>}
           {onlineMinute && <>
             <div className="stream-info">
               <span className={streamStatus === 'live' ? 'positive' : ''} role="status">{{
                 connecting: 'در حال اتصال به قیمت لحظه‌ای…',
                 waiting: 'در انتظار قیمت جدید',
+                'clock-ahead': 'زمان قیمت MT5 از UTC جلوتر است. تنظیم اختلاف ساعت رابط MT5 را بررسی کنید.',
                 live: data.provider === 'mt5' ? 'کندل زندهٔ MT5' : 'قیمت لحظه‌ای طلا',
                 reconnecting: 'اتصال لحظه‌ای قطع شد. در حال تلاش دوباره…',
                 denied: 'اشتراک لحظه‌ای طلا پذیرفته نشد. دسترسی حساب و اتصال باز Playground را بررسی کنید.',

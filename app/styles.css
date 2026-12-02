@@ -143,3 +143,5 @@ code { display: inline-block; background: #f4f0e5; border-radius: 4px; padding: 
 .signal-votes li span { white-space: nowrap }
 .signal-time { margin-top: 10px; color: var(--muted); font-size: .78rem; line-height: 1.6 }
 .signal-detail .checks { margin-top: 7px }
+
+.daily-levels { border-top: 0; margin: 0 0 14px; padding: 8px; background: #f7f4ed; border-radius: 8px }

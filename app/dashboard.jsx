@@ -314,6 +314,33 @@ export default function Dashboard({ initial, onlineConfigured }) {
         </section>
       </div>
 
+      {data.provider === 'mt5' && <section className="panel input-panel" id="daily-backtest">
+        <div className="panel-head"><div>
+          <h2>آزمون فیلتر روزانهٔ MT5</h2>
+          <p>برآیند فعلی در برابر برآیند همراه با جهت کندل روز قبل و قیمت بازشدن روز · {oilFilter ? 'با فیلتر نفت' : 'بدون فیلتر نفت'}</p>
+        </div></div>
+        {data.dailyContext && <dl className="levels daily-levels">
+          <div><dt>بازشدن روزِ کندل تحلیل‌شده</dt><dd>{format(data.dailyContext.open)}</dd></div>
+          <div><dt>بازشدن روز معاملاتی قبل</dt><dd>{format(data.dailyContext.priorOpen)}</dd></div>
+          <div><dt>بسته‌شدن روز معاملاتی قبل</dt><dd>{format(data.dailyContext.priorClose)}</dd></div>
+        </dl>}
+        {data.dailyComparison.length ? <div className="scroll"><table>
+          <thead><tr><th>بازه به وقت تهران</th><th>روش</th><th>برد / معامله</th><th>درصد برد</th><th>خالص</th><th>افت بیشینه</th></tr></thead>
+          <tbody>{data.dailyComparison.flatMap(period => {
+            const variant = period.variants[Number(oilFilter)];
+            return [['برآیند فعلی', variant.baseline], ['با فیلتر روزانه', variant.daily]].map(([label, row]) =>
+              <tr key={period.from + label}><td>{shortDate.format(period.from)} تا {shortDate.format(period.to)}</td>
+                <th scope="row">{label}</th><td>{fa.format(row.wins)} / {fa.format(row.count)}</td>
+                <td dir="ltr">{row.winRate == null ? '—' : format(row.winRate) + '%'}</td>
+                <td dir="ltr" className={tone(Math.sign(row.net))}>{row.count ? format(row.net) : '—'}</td>
+                <td dir="ltr">{row.count ? format(row.maxDrawdown) : '—'}</td>
+              </tr>);
+          })}</tbody>
+        </table></div> : <p className="inline-notice">کندل روزانهٔ کامل برای کل بازهٔ مقایسه در دسترس نیست. رابط MT5 باید از نسخهٔ جدید اجرا شده باشد.</p>}
+        <p className="footnote">۳۰٪ پایانی داده‌ها به دو بازهٔ زمانی جدا تقسیم شده. درصد برد از معاملات با نتیجهٔ مثبت پس از هزینه محاسبه می‌شود. سود خالص و افت بر حسب دلار/اونس‌اند. فیلتر روزانه در مرحلهٔ بک‌تست است.</p>
+        {!data.historicalNewsCovered && <p className="inline-notice">پوشش کامل اخبار این بازه ثبت نشده. فیلتر فقط روی خبرهای موجود اجرا شده است.</p>}
+      </section>}
+
       <section className="panel input-panel" id="source">
         <div className="panel-head"><div><h2>منبع داده و تنظیمات آزمون</h2><p>{fa.format(data.count)} کندل طلا · {fa.format(data.oilCount)} کندل نفت در تحلیل فعلی</p></div></div>
         <form onSubmit={submit}>

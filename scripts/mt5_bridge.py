@@ -32,6 +32,10 @@ def market(symbol, oil_symbol, offset):
         }
 
     gold = series(symbol)
+    try:
+        gold["day"] = read_rates(symbol, mt5.TIMEFRAME_D1, 150, offset)
+    except BridgeError:
+        gold["day"] = []
     oil = None
     if oil_symbol:
         try:

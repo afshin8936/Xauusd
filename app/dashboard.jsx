@@ -15,10 +15,16 @@ const strategies = { pullback: 'پولبک در روند', breakout: 'شکست �
 const modes = { demo: 'دادهٔ آزمایشی', import: 'فایل تاریخی', online: 'منبع آنلاین' };
 const timeframes = { '1m': '۱ دقیقه', '15m': '۱۵ دقیقه', '1h': '۱ ساعت', '4h': '۴ ساعت' };
 const storageKey = 'xau-gold-desk-paper-v1';
+const timeframeKey = 'xau-chart-timeframe';
+const autoKey = 'xau-online-auto';
 
-export default function Dashboard({ initial }) {
+function savePreference(key, value) {
+  try { localStorage.setItem(key, value); } catch {}
+}
+
+export default function Dashboard({ initial, onlineConfigured }) {
   const [data, setData] = useState(initial);
-  const [mode, setMode] = useState('demo');
+  const [mode, setMode] = useState(onlineConfigured ? 'online' : 'demo');
   const [strategy, setStrategy] = useState('pullback');
   const [oilFilter, setOilFilter] = useState(true);
   const [timeframe, setTimeframe] = useState('15m');
@@ -31,6 +37,7 @@ export default function Dashboard({ initial }) {
   const [clock, setClock] = useState(0);
   const lastRequest = useRef(null);
   const inFlight = useRef(false);
+  const started = useRef(false);
   const onlineMinute = data.mode === 'online' && timeframe === '1m';
   const minute = useMinuteChart(onlineMinute, auto && mode === 'online');
 
@@ -55,6 +62,17 @@ export default function Dashboard({ initial }) {
       setBusy(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    try {
+      const savedTimeframe = localStorage.getItem(timeframeKey);
+      if (Object.hasOwn(timeframes, savedTimeframe)) setTimeframe(savedTimeframe);
+      setAuto(localStorage.getItem(autoKey) === 'true');
+    } catch {}
+    if (onlineConfigured) run({ mode: 'online', cost: initial.cost });
+  }, [initial.cost, onlineConfigured, run]);
 
   useEffect(() => {
     if (!auto || mode !== 'online' || data.mode !== 'online') return;
@@ -147,8 +165,10 @@ export default function Dashboard({ initial }) {
         <div className="state"><span className={data.mode === 'online' && !outdated && !error ? 'live' : ''} />
           {modes[data.mode]}{outdated ? ' · قدیمی' : ''}</div>
       </section>
-      {data.mode === 'demo' && <div className="notice">قیمت‌ها و معاملات این نما از دادهٔ شبیه‌سازی‌شده‌اند. <a href="#source">انتخاب دادهٔ واقعی</a></div>}
-      {data.mode === 'online' && error && <div className="notice" role="alert">به‌روزرسانی ناموفق بود. نمودار آخرین دادهٔ دریافتی را نشان می‌دهد.</div>}
+      {data.mode === 'demo' && <div className="notice">قیمت‌ها و معاملات این نما از دادهٔ شبیه‌سازی‌شده‌اند.
+        {mode === 'online' && busy ? ' در حال دریافت دادهٔ آنلاین…' : <a href="#source">انتخاب دادهٔ واقعی</a>}</div>}
+      {mode === 'online' && error && <div className="notice" role="alert">{error}</div>}
+      {data.mode === 'online' && data.oilWarning && <div className="notice">{data.oilWarning}</div>}
 
       <section className="metrics" aria-label="شاخص‌ها">
         <Kpi label="آخرین بسته‌شدن طلا (۱۵ دقیقه)" value={format(data.price)} detail="دلار به‌ازای هر اونس" />
@@ -165,7 +185,7 @@ export default function Dashboard({ initial }) {
             <div><h2>نمودار قیمت</h2>{chartClose !== null && <p>بسته‌شدن آخرین کندل · {date.format(chartClose)} تهران</p>}</div>
             <div className="segments" aria-label="تایم‌فریم">
               {Object.entries(timeframes).map(([value, name]) =>
-                <button key={value} type="button" aria-pressed={value === timeframe} onClick={() => setTimeframe(value)}>{name}</button>)}
+                <button key={value} type="button" aria-pressed={value === timeframe} onClick={() => { setTimeframe(value); savePreference(timeframeKey, value); }}>{name}</button>)}
             </div>
           </div>
           {onlineMinute && <>
@@ -176,7 +196,7 @@ export default function Dashboard({ initial }) {
             {chartDelayed && <p className="inline-notice">آخرین کندل ۱ دقیقه‌ای با تأخیر است. زمان بسته‌شدن را بررسی کنید.</p>}
           </>}
           {chartCandle ? <>
-            <Chart key={data.mode + timeframe} data={chart} showOil={showOil && hasChartOil} />
+            <Chart key={timeframe} timeframe={timeframe} data={chart} showOil={showOil && hasChartOil} />
             <div className="chart-foot">
               <span><i className="color-key" /> طلا · دلار/اونس</span>
               <label><input type="checkbox" checked={showOil && hasChartOil} disabled={!hasChartOil} onChange={event => setShowOil(event.target.checked)} />
@@ -269,9 +289,9 @@ export default function Dashboard({ initial }) {
             </>}
           </div>
           {mode === 'import' && <p className="footnote">ستون‌های قیمت <code dir="ltr">time,open,high,low,close</code> و ستون‌های خبر <code dir="ltr">time,title</code>. زمان کندل، آغاز بازه همراه با منطقهٔ زمانی است.</p>}
-          {mode === 'online' && <label className="toggle"><input type="checkbox" checked={auto} onChange={event => setAuto(event.target.checked)} /> تازه‌سازی هر دقیقه در زبانهٔ فعال</label>}
+          {mode === 'online' && <label className="toggle"><input type="checkbox" checked={auto} onChange={event => { setAuto(event.target.checked); savePreference(autoKey, String(event.target.checked)); }} /> تازه‌سازی هر دقیقه در زبانهٔ فعال</label>}
           <button className="primary" type="submit" disabled={busy}>{busy ? 'در حال تحلیل…' : 'اجرای تحلیل'}</button>
-          {error && <p className="error" role="alert">{error}</p>}
+          {mode !== 'online' && error && <p className="error" role="alert">{error}</p>}
         </form>
       </section>
 

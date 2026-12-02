@@ -1,4 +1,4 @@
-import { InputError, marketMinuteChart } from '../../../../lib/data.mjs';
+import { InputError, MarketDataError, marketMinuteChart } from '../../../../lib/data.mjs';
 
 export const runtime = 'nodejs';
 
@@ -8,7 +8,7 @@ export async function GET() {
     return Response.json(chart, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return Response.json({
-      error: error instanceof InputError ? error.message : 'دریافت نمودار آنلاین ۱ دقیقه‌ای ممکن نشد.',
-    }, { status: error instanceof InputError ? 400 : 502 });
+      error: (error instanceof InputError || error instanceof MarketDataError) ? error.message : 'دریافت نمودار آنلاین ۱ دقیقه‌ای ممکن نشد.',
+    }, { status: error instanceof InputError ? 400 : error instanceof MarketDataError ? error.status : 502 });
   }
 }

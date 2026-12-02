@@ -6,6 +6,11 @@ const day = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', month: '
 const fa = new Intl.NumberFormat('fa-IR');
 const clock = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', hour: '2-digit', minute: '2-digit' });
 
+const PLOT_LEFT = 12;
+const PRICE_AXIS = 63;
+const RIGHT_GAP = 0.26;
+const INITIAL_ZOOM = { time: 0, price: 0 };
+
 function priceBounds(bars, zoom) {
   const high = Math.max(...bars.map(bar => bar.high));
   const low = Math.min(...bars.map(bar => bar.low));
@@ -21,14 +26,15 @@ function priceBounds(bars, zoom) {
   return { range, upper, scale: fullRange / range };
 }
 
-export default function Chart({ data, showOil }) {
+export default function Chart({ data, showOil, timeframe }) {
   const canvas = useRef(null);
   const [hover, setHover] = useState(null);
   const [width, setWidth] = useState(0);
-  const [timeZoom, setTimeZoom] = useState(0);
-  const [priceZoom, setPriceZoom] = useState(0);
+  const [zoom, setZoom] = useState(INITIAL_ZOOM);
+  const { time: timeZoom, price: priceZoom } = zoom;
+  const zoomKey = 'xau-chart-zoom-' + timeframe;
   const [offset, setOffset] = useState(0);
-  const defaultCount = width < 560 ? 43 : 82;
+  const defaultCount = width < 560 ? 26 : 44;
   const count = Math.min(data.gold.length, Math.max(12, Math.round(defaultCount / (1.35 ** timeZoom))));
   const maxOffset = data.gold.length - count;
   const position = Math.min(offset, maxOffset);
@@ -37,6 +43,25 @@ export default function Chart({ data, showOil }) {
   const { range, upper, scale: priceScale } = priceBounds(bars, 1.3 ** priceZoom);
   const active = bars.find(bar => bar.t === hover) || bars.at(-1);
   const oilByTime = new Map(data.oil.map(bar => [bar.t, bar.close]));
+  const rightEdge = width - PRICE_AXIS;
+  const candleWidth = (rightEdge - PLOT_LEFT) * (1 - RIGHT_GAP);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(zoomKey));
+      if (Number.isInteger(saved?.time) && Number.isInteger(saved.price)) {
+        setZoom({
+          time: Math.max(-5, Math.min(6, saved.time)),
+          price: Math.max(-4, Math.min(5, saved.price)),
+        });
+      }
+    } catch {}
+  }, [zoomKey]);
+
+  function changeZoom(next) {
+    setZoom(next);
+    try { localStorage.setItem(zoomKey, JSON.stringify(next)); } catch {}
+  }
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
@@ -45,7 +70,7 @@ export default function Chart({ data, showOil }) {
   }, []);
 
   useEffect(() => {
-    if (!width || !bars.length) return;
+    if (candleWidth <= 0 || !bars.length) return;
     const element = canvas.current;
     const height = element.clientHeight;
     const dpr = window.devicePixelRatio || 1;
@@ -53,8 +78,8 @@ export default function Chart({ data, showOil }) {
     element.height = height * dpr;
     const ctx = element.getContext('2d');
     ctx.scale(dpr, dpr);
-    const x0 = 12, x1 = width - 63, y0 = 12, y1 = height - (showOil ? 92 : 35);
-    const step = (x1 - x0) / bars.length;
+    const x0 = PLOT_LEFT, x1 = rightEdge, y0 = 12, y1 = height - (showOil ? 92 : 35);
+    const step = candleWidth / bars.length;
     const y = price => y0 + (upper - price) / range * (y1 - y0);
     ctx.font = '12px system-ui';
     ctx.lineWidth = 1;
@@ -120,7 +145,7 @@ export default function Chart({ data, showOil }) {
 
   function select(event) {
     const left = event.currentTarget.getBoundingClientRect().left;
-    const index = Math.floor((event.clientX - left - 12) / (width - 75) * bars.length);
+    const index = Math.floor((event.clientX - left - PLOT_LEFT) / candleWidth * bars.length);
     setHover(bars[index]?.t ?? null);
   }
 
@@ -134,23 +159,23 @@ export default function Chart({ data, showOil }) {
       <div className="chart-tool-group" role="group" aria-label="زوم افقی (زمان)">
         <span>افقی</span>
         <button type="button" aria-label="بزرگ‌نمایی افقی" disabled={timeZoom >= 6 || count <= 12}
-          onClick={() => setTimeZoom(timeZoom + 1)}>+</button>
+          onClick={() => changeZoom({ ...zoom, time: timeZoom + 1 })}>+</button>
         <button type="button" aria-label="کوچک‌نمایی افقی" disabled={timeZoom <= -5 || count === data.gold.length}
-          onClick={() => setTimeZoom(timeZoom - 1)}>−</button>
+          onClick={() => changeZoom({ ...zoom, time: timeZoom - 1 })}>−</button>
       </div>
       <div className="chart-tool-group" role="group" aria-label="زوم عمودی (قیمت)">
         <span>عمودی</span>
         <button type="button" aria-label="بزرگ‌نمایی عمودی" disabled={priceZoom >= 5}
-          onClick={() => setPriceZoom(priceZoom + 1)}>+</button>
+          onClick={() => changeZoom({ ...zoom, price: priceZoom + 1 })}>+</button>
         <button type="button" aria-label="کوچک‌نمایی عمودی" disabled={priceZoom <= -4}
-          onClick={() => setPriceZoom(priceZoom - 1)}>−</button>
+          onClick={() => changeZoom({ ...zoom, price: priceZoom - 1 })}>−</button>
       </div>
       <div className="chart-tool-group" role="group" aria-label="جابه‌جایی در زمان">
         <button type="button" disabled={position >= maxOffset} onClick={() => pan(1)}>قدیمی‌تر</button>
         <button type="button" disabled={!position} onClick={() => pan(-1)}>جدیدتر</button>
       </div>
       <button type="button" className="chart-reset" disabled={!timeZoom && !priceZoom && !position}
-        onClick={() => { setTimeZoom(0); setPriceZoom(0); setOffset(0); setHover(null); }}>بازنشانی</button>
+        onClick={() => { changeZoom(INITIAL_ZOOM); setOffset(0); setHover(null); }}>بازنشانی</button>
       <small className="chart-view" aria-live="polite">{fa.format(count)} کندل · مقیاس قیمت {fa.format(Math.round(priceScale * 100))}٪</small>
     </div>
     <div className="ohlc" dir="ltr">

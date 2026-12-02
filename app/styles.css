@@ -132,3 +132,6 @@ code { display: inline-block; background: #f4f0e5; border-radius: 4px; padding: 
   .segments button { padding-inline: 6px }
   .chart-tool-group button, .chart-reset, .chart-refresh { min-height: 36px }
 }
+
+.stream-info { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 9px; row-gap: 3px; margin: 0 0 9px; color: var(--muted); font-size: .83rem; line-height: 1.65 }
+.stream-info strong { color: var(--ink); font-variant-numeric: tabular-nums }

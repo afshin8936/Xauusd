@@ -104,6 +104,7 @@ export default function Chart({ data, showOil, timeframe }) {
       ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
       const color = bar.close >= bar.open ? '#17816b' : '#bf5f52';
       ctx.strokeStyle = color; ctx.fillStyle = color;
+      if (bar.provisional) ctx.globalAlpha = 0.62;
       ctx.beginPath(); ctx.moveTo(x, y(bar.high)); ctx.lineTo(x, y(bar.low)); ctx.stroke();
       const top = Math.min(y(bar.open), y(bar.close)), body = Math.abs(y(bar.open) - y(bar.close));
       ctx.fillRect(x - step * 0.32, top, step * 0.64, Math.max(1.3, body));
@@ -182,6 +183,7 @@ export default function Chart({ data, showOil, timeframe }) {
       {active && <><time>{day.format(active.t)} · {clock.format(active.t)}</time>
         {Object.keys({ O: 1, H: 1, L: 1, C: 1 }).map((label, i) =>
           <span key={label}>{label} <b>{number.format(active[['open', 'high', 'low', 'close'][i]])}</b></span>)}
+        {active.provisional && <span dir="rtl">کندل موقت</span>}
         {showOil && oilByTime.has(active.t) && <span className="oil-text">WTI <b>{number.format(oilByTime.get(active.t))}</b></span>}
       </>}
     </div>

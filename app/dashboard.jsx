@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Chart from './chart';
+import { useLiveGold } from './use-live-gold';
+import { mergeMinuteChart } from '../lib/live-candles.mjs';
 import { useMinuteChart } from './use-minute-chart';
 
 const prices = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -39,7 +41,8 @@ export default function Dashboard({ initial, onlineConfigured }) {
   const inFlight = useRef(false);
   const started = useRef(false);
   const onlineMinute = data.mode === 'online' && timeframe === '1m';
-  const minute = useMinuteChart(onlineMinute, auto && mode === 'online');
+  const minute = useMinuteChart(onlineMinute, onlineMinute);
+  const goldLive = useLiveGold(onlineMinute);
 
   const run = useCallback(async (payload, background = false) => {
     if (inFlight.current) return;
@@ -138,9 +141,13 @@ export default function Dashboard({ initial, onlineConfigured }) {
   const approachingEvent = data.mode === 'online' && data.upcoming.find(event => Math.abs(event.t - clock) <= 30 * 60_000);
   const signalValid = !(data.mode === 'online' && (error || outdated || approachingEvent));
   const signalDirection = signalValid ? signal.direction : 0;
-  const chart = onlineMinute ? minute.chart : data.charts[timeframe];
-  const chartCandle = chart?.gold.at(-1);
-  const chartClose = chartCandle ? chartCandle.t + chart.span : null;
+  const confirmedChart = onlineMinute ? minute.chart : data.charts[timeframe];
+  const chart = onlineMinute ? mergeMinuteChart(confirmedChart, goldLive.bars) : confirmedChart;
+  const chartCandle = confirmedChart?.gold.at(-1);
+  const chartClose = chartCandle ? chartCandle.t + confirmedChart.span : null;
+  const lastQuote = goldLive.bars.at(-1);
+  const streamStatus = goldLive.status === 'live' && lastQuote && clock - lastQuote.tickTime >= 60_000
+    ? 'waiting' : goldLive.status;
   const hasChartOil = Boolean(chart?.oil.length);
   const chartDelayed = onlineMinute && chartClose !== null && clock - chartClose >= 2 * chart.span;
   const historical = data.mode === 'import';
@@ -189,6 +196,17 @@ export default function Dashboard({ initial, onlineConfigured }) {
             </div>
           </div>
           {onlineMinute && <>
+            <div className="stream-info">
+              <span className={streamStatus === 'live' ? 'positive' : ''} role="status">{{
+                connecting: 'در حال اتصال به قیمت لحظه‌ای…',
+                waiting: 'در انتظار قیمت جدید',
+                live: 'قیمت لحظه‌ای طلا',
+                reconnecting: 'اتصال لحظه‌ای قطع شد. در حال تلاش دوباره…',
+                denied: 'اشتراک لحظه‌ای طلا پذیرفته نشد. دسترسی حساب و اتصال باز Playground را بررسی کنید.',
+              }[streamStatus]}</span>
+              {lastQuote && <><strong dir="ltr">{format(lastQuote.close)}</strong>
+                <time dateTime={new Date(lastQuote.tickTime).toISOString()}>{date.format(lastQuote.tickTime)} تهران</time></>}
+            </div>
             <button type="button" className="chart-refresh" onClick={minute.refresh} disabled={minute.busy}>
               {minute.busy ? 'در حال دریافت…' : 'تازه‌سازی نمودار ۱ دقیقه‌ای'}
             </button>

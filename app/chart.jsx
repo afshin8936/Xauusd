@@ -6,6 +6,21 @@ const day = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', month: '
 const fa = new Intl.NumberFormat('fa-IR');
 const clock = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', hour: '2-digit', minute: '2-digit' });
 
+function priceBounds(bars, zoom) {
+  const high = Math.max(...bars.map(bar => bar.high));
+  const low = Math.min(...bars.map(bar => bar.low));
+  const fullRange = (high - low || 1) * 1.16;
+  const recent = bars.slice(-8);
+  const recentHigh = Math.max(...recent.map(bar => bar.high));
+  const recentLow = Math.min(...recent.map(bar => bar.low));
+  const range = Math.max(fullRange / zoom, (recentHigh - recentLow) * 1.16);
+  const padding = range * 0.06;
+  const naturalTop = (high + low + range) / 2;
+  // Shift only as far as needed to keep the newest candles and their wicks visible.
+  const upper = Math.min(recentLow + range - padding, Math.max(recentHigh + padding, naturalTop));
+  return { range, upper, scale: fullRange / range };
+}
+
 export default function Chart({ data, showOil }) {
   const canvas = useRef(null);
   const [hover, setHover] = useState(null);
@@ -19,7 +34,7 @@ export default function Chart({ data, showOil }) {
   const position = Math.min(offset, maxOffset);
   const end = data.gold.length - position;
   const bars = data.gold.slice(end - count, end);
-  const priceScale = 1.3 ** priceZoom;
+  const { range, upper, scale: priceScale } = priceBounds(bars, 1.3 ** priceZoom);
   const active = bars.find(bar => bar.t === hover) || bars.at(-1);
   const oilByTime = new Map(data.oil.map(bar => [bar.t, bar.close]));
 
@@ -40,10 +55,6 @@ export default function Chart({ data, showOil }) {
     ctx.scale(dpr, dpr);
     const x0 = 12, x1 = width - 63, y0 = 12, y1 = height - (showOil ? 92 : 35);
     const step = (x1 - x0) / bars.length;
-    const max = Math.max(...bars.map(b => b.high));
-    const min = Math.min(...bars.map(b => b.low));
-    const range = (max - min || 1) * 1.16 / priceScale;
-    const upper = (max + min + range) / 2;
     const y = price => y0 + (upper - price) / range * (y1 - y0);
     ctx.font = '12px system-ui';
     ctx.lineWidth = 1;
@@ -81,8 +92,9 @@ export default function Chart({ data, showOil }) {
     if (showOil) {
       const points = bars.map(bar => oilByTime.get(bar.t));
       const values = points.filter(value => value != null);
-      const low = Math.min(...values), high = Math.max(...values);
-      const oilRange = (high - low || 0.1) * 1.20 / priceScale;
+      const low = values.length ? Math.min(...values) : 0;
+      const high = values.length ? Math.max(...values) : 0;
+      const oilRange = (high - low || 0.1) * 1.20;
       const oilUpper = (high + low + oilRange) / 2;
       const top = y1 + 17, bottom = height - 29;
       ctx.strokeStyle = '#eae2cf';

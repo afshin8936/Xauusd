@@ -11,5 +11,5 @@ export default function Page() {
     ...demo, mode: 'demo', cost: 0.6, newsCovered: true, upcoming: officialCalendar.entries,
     events: [...demo.events, ...officialCalendar.entries].sort((a, b) => a.t - b.t),
   });
-  return <Dashboard initial={initial} onlineConfigured={usesMT5() || Boolean(process.env.TWELVE_DATA_API_KEY?.trim())} />;
+  return <Dashboard initial={initial} paperEnabled={usesMT5()} onlineConfigured={usesMT5() || Boolean(process.env.TWELVE_DATA_API_KEY?.trim())} />;
 }

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Chart from './chart';
+import PaperPanel from './paper-panel';
 import { useLiveGold } from './use-live-gold';
 import { entryStrategies, strategies } from '../lib/strategies.mjs';
 import { mergeMinuteChart } from '../lib/live-candles.mjs';
@@ -24,7 +25,7 @@ function savePreference(key, value) {
   try { localStorage.setItem(key, value); } catch {}
 }
 
-export default function Dashboard({ initial, onlineConfigured }) {
+export default function Dashboard({ initial, onlineConfigured, paperEnabled }) {
   const [data, setData] = useState(initial);
   const [mode, setMode] = useState(onlineConfigured ? 'online' : 'demo');
   const [strategy, setStrategy] = useState('combined');
@@ -99,6 +100,7 @@ export default function Dashboard({ initial, onlineConfigured }) {
   }, [data.mode, data.signalExpiresAt]);
 
   useEffect(() => {
+    if (paperEnabled) return;
     let saved = [];
     try { saved = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch {}
     if (!Array.isArray(saved)) saved = [];
@@ -112,7 +114,7 @@ export default function Dashboard({ initial, onlineConfigured }) {
       try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch {}
     }
     setPaper(saved);
-  }, [data]);
+  }, [data, paperEnabled]);
 
   async function submit(event) {
     event.preventDefault();
@@ -370,7 +372,8 @@ export default function Dashboard({ initial, onlineConfigured }) {
         </form>
       </section>
 
-      {(mode === 'online' || paper.length > 0) && <section className="panel paper">
+      {paperEnabled && <PaperPanel key={strategy + Number(oilFilter)} strategy={strategy} useOil={oilFilter} />}
+      {!paperEnabled && (mode === 'online' || paper.length > 0) && <section className="panel paper">
         <div className="panel-head"><div><h2>ثبت آزمایشی سیگنال‌های آنلاین</h2><p>{strategies[strategy]} · {oilFilter ? 'با فیلتر نفت' : 'بدون فیلتر نفت'} · ذخیره در همین مرورگر</p></div></div>
         {selectedPaper.length > 0 ? <div className="scroll"><table>
           <thead><tr><th>زمان سیگنال</th><th>استراتژی</th><th>نفت</th><th>جهت</th><th>ورود مرجع</th><th>حد ضرر</th><th>هدف</th></tr></thead>

@@ -1,3 +1,5 @@
+import { marketCalendar, NEWS_WINDOW } from '../../../lib/market-calendar.mjs';
+import { readPaper, updatePaper } from '../../../lib/paper-store.mjs';
 import { MT5BridgeError } from '../../../lib/mt5-bridge.mjs';
 import { aggregate, analyze } from '../../../lib/engine.mjs';
 import { clipChart, MINUTE, QUARTER, demoData, officialCalendar, InputError, MarketDataError, marketData, parseCandles, parseNews } from '../../../lib/data.mjs';
@@ -65,9 +67,9 @@ export async function POST(request) {
       if (csv != null && typeof csv !== 'string') throw new InputError('ورودی CSV معتبر نیست.');
     }
     const now = Date.now();
-    const custom = newsCsv ? parseNews(newsCsv) : [];
+    let custom = newsCsv ? parseNews(newsCsv) : [];
     if (custom.length > MAX_NEWS) throw new InputError('تعداد رویدادهای خبری از حد مجاز بیشتر است.');
-    const coverage = newsCsv ? [dateBoundary(newsFrom), dateBoundary(newsTo) + 86_400_000] : null;
+    let coverage = newsCsv ? [dateBoundary(newsFrom), dateBoundary(newsTo) + 86_400_000] : null;
     if (coverage && (coverage[1] <= coverage[0] || custom.some(e => e.t < coverage[0] || e.t >= coverage[1]))) {
       throw new InputError('تاریخ‌های خبر باید داخل بازهٔ پوشش تقویم باشند.');
     }
@@ -87,19 +89,24 @@ export async function POST(request) {
       if (mode === 'online') throw new MarketDataError(`${series.provider === 'mt5' ? 'ترمینال MT5' : 'Twelve Data'} برای تحلیل کمتر از ۴۲۰ کندل بستهٔ ۱۵ دقیقه‌ای طلا برگرداند.`);
       throw new InputError('حداقل ۴۲۰ کندل کامل ۱۵ دقیقه‌ای طلا برای تحلیل لازم است. در حالت ۱ دقیقه‌ای، فایل باید دست‌کم ۶٬۳۰۰ کندل داشته باشد.');
     }
-    const internalEvents = officialCalendar.entries.filter(
-      event => !coverage || event.t < coverage[0] || event.t >= coverage[1],
-    );
-    const uniqueEvents = new Map(
-      [...(demo?.events ?? []), ...custom, ...internalEvents].map(event => [JSON.stringify([event.t, event.title]), event]),
-    );
-    const events = [...uniqueEvents.values()].sort((a, b) => a.t - b.t);
+    if (series.provider === 'mt5') {
+      if (newsCsv) {
+        const saved = await updatePaper(state => {
+          state.calendar = { events: custom, coverage };
+          return true;
+        });
+        if (!saved) throw new MarketDataError('دفتر آزمایشی در حال ذخیره است. چند ثانیه بعد دوباره تحلیل را اجرا کنید.');
+      } else {
+        const state = await readPaper().catch(() => null);
+        const calendar = state?.calendar;
+        if (calendar) ({ events: custom, coverage } = calendar);
+      }
+    }
+    const { events, covered } = marketCalendar(custom, coverage, demo?.events);
     const time = demo?.now ?? now;
-    const covered = (a, b) => (a >= officialCalendar.from && b < officialCalendar.to) ||
-      Boolean(coverage && a >= coverage[0] && b < coverage[1]);
     return result(analyze({
       ...series, mode, cost, now: time, events,
-      newsCovered: covered(time - 30 * 60_000, time + 30 * 60_000),
+      newsCovered: covered(time - NEWS_WINDOW, time + NEWS_WINDOW),
       historicalNewsCovered: Boolean(demo) || covered(series.gold[Math.floor(series.gold.length * 0.7)].t, series.gold.at(-1).t),
       upcoming: events.filter(event => event.t >= time).slice(0, 12),
     }));

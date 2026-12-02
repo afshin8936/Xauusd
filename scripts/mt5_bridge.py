@@ -54,7 +54,7 @@ def minute_chart(symbol, oil_symbol, offset):
             oil = read_rates(oil_symbol, mt5.TIMEFRAME_M1, 480, offset)
         except BridgeError:
             pass
-    return {"gold": gold, "oil": oil, "tickTime": read_tick_time(symbol, offset)}
+    return {"symbol": symbol, "gold": gold, "oil": oil, "tickTime": read_tick_time(symbol, offset)}
 
 
 def read_tick_time(symbol, offset):

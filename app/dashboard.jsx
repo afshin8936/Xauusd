@@ -65,12 +65,14 @@ export default function Dashboard({ initial }) {
     if (data.mode !== 'online') return;
     const updateClock = () => setClock(Date.now());
     const timer = setInterval(updateClock, 5_000);
+    const expiry = setTimeout(updateClock, Math.max(0, data.signalExpiresAt - Date.now()));
     document.addEventListener('visibilitychange', updateClock);
     return () => {
       clearInterval(timer);
+      clearTimeout(expiry);
       document.removeEventListener('visibilitychange', updateClock);
     };
-  }, [data.mode]);
+  }, [data.mode, data.signalExpiresAt]);
 
   useEffect(() => {
     let saved = [];
@@ -110,7 +112,7 @@ export default function Dashboard({ initial }) {
 
   const signal = data.signals[strategy][Number(oilFilter)];
   const selected = data.tests.find(test => test.strategy === strategy && test.useOil === oilFilter);
-  const outdated = data.stale || (data.mode === 'online' && clock - data.time >= 30 * 60_000);
+  const outdated = data.stale || (data.signalExpiresAt != null && clock >= data.signalExpiresAt);
   const approachingEvent = data.mode === 'online' && data.upcoming.find(event => Math.abs(event.t - clock) <= 30 * 60_000);
   const signalValid = !(data.mode === 'online' && (error || outdated || approachingEvent));
   const signalDirection = signalValid ? signal.direction : 0;

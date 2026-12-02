@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Chart from './chart';
+import { useMinuteChart } from './use-minute-chart';
 
 const prices = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fa = new Intl.NumberFormat('fa-IR');
@@ -12,7 +13,7 @@ const action = value => value === 1 ? 'خرید' : value === -1 ? 'فروش' : '
 const tone = value => value === 1 ? 'positive' : value === -1 ? 'negative' : 'neutral';
 const strategies = { pullback: 'پولبک در روند', breakout: 'شکست محدوده' };
 const modes = { demo: 'دادهٔ آزمایشی', import: 'فایل تاریخی', online: 'منبع آنلاین' };
-const timeframes = { '15m': '۱۵ دقیقه', '1h': '۱ ساعت', '4h': '۴ ساعت' };
+const timeframes = { '1m': '۱ دقیقه', '15m': '۱۵ دقیقه', '1h': '۱ ساعت', '4h': '۴ ساعت' };
 const storageKey = 'xau-gold-desk-paper-v1';
 
 export default function Dashboard({ initial }) {
@@ -30,6 +31,8 @@ export default function Dashboard({ initial }) {
   const [clock, setClock] = useState(0);
   const lastRequest = useRef(null);
   const inFlight = useRef(false);
+  const onlineMinute = data.mode === 'online' && timeframe === '1m';
+  const minute = useMinuteChart(onlineMinute, auto && mode === 'online');
 
   const run = useCallback(async (payload, background = false) => {
     if (inFlight.current) return;
@@ -96,6 +99,7 @@ export default function Dashboard({ initial }) {
     const files = ['goldCsv', 'oilCsv', 'newsCsv'];
     const payload = {
       mode, cost: Number(cost), newsFrom: form.get('newsFrom'), newsTo: form.get('newsTo'),
+      csvInterval: form.get('csvInterval') || '15m',
     };
     try {
       let size = 0;
@@ -116,7 +120,11 @@ export default function Dashboard({ initial }) {
   const approachingEvent = data.mode === 'online' && data.upcoming.find(event => Math.abs(event.t - clock) <= 30 * 60_000);
   const signalValid = !(data.mode === 'online' && (error || outdated || approachingEvent));
   const signalDirection = signalValid ? signal.direction : 0;
-  const hasOil = data.oilCount > 0;
+  const chart = onlineMinute ? minute.chart : data.charts[timeframe];
+  const chartCandle = chart?.gold.at(-1);
+  const chartClose = chartCandle ? chartCandle.t + chart.span : null;
+  const hasChartOil = Boolean(chart?.oil.length);
+  const chartDelayed = onlineMinute && chartClose !== null && clock - chartClose >= 2 * chart.span;
   const historical = data.mode === 'import';
 
   return <main>
@@ -143,7 +151,7 @@ export default function Dashboard({ initial }) {
       {data.mode === 'online' && error && <div className="notice" role="alert">به‌روزرسانی ناموفق بود. نمودار آخرین دادهٔ دریافتی را نشان می‌دهد.</div>}
 
       <section className="metrics" aria-label="شاخص‌ها">
-        <Kpi label="آخرین بسته‌شدن طلا" value={format(data.price)} detail="دلار به‌ازای هر اونس" />
+        <Kpi label="آخرین بسته‌شدن طلا (۱۵ دقیقه)" value={format(data.price)} detail="دلار به‌ازای هر اونس" />
         <Kpi label="روند ۱ ساعته" value={directionLabel(data.oneHour)} color={tone(data.oneHour)} detail="EMA 8 / 21" />
         <Kpi label="روند ۴ ساعته" value={directionLabel(data.fourHour)} color={tone(data.fourHour)} detail="EMA 8 / 21" />
         <Kpi label="تغییر ساعتی نفت WTI" value={data.oil ? format(data.oil.change) + '%' : '—'} color={tone(Math.sign(data.oil?.change ?? 0))}
@@ -154,22 +162,33 @@ export default function Dashboard({ initial }) {
       <div className="market-grid">
         <section className="panel graph">
           <div className="panel-head">
-            <div><h2>نمودار قیمت</h2><p>بسته‌شدن آخرین کندل · {date.format(data.time)} تهران</p></div>
+            <div><h2>نمودار قیمت</h2>{chartClose !== null && <p>بسته‌شدن آخرین کندل · {date.format(chartClose)} تهران</p>}</div>
             <div className="segments" aria-label="تایم‌فریم">
               {Object.entries(timeframes).map(([value, name]) =>
                 <button key={value} type="button" aria-pressed={value === timeframe} onClick={() => setTimeframe(value)}>{name}</button>)}
             </div>
           </div>
-          <Chart data={data.charts[timeframe]} showOil={showOil && hasOil} />
-          <div className="chart-foot">
-            <span><i className="color-key" /> طلا · دلار/اونس</span>
-            <label><input type="checkbox" checked={showOil && hasOil} disabled={!hasOil} onChange={event => setShowOil(event.target.checked)} />
-              <i className="color-key oil" /> نفت WTI · دلار/بشکه</label>
-          </div>
+          {onlineMinute && <>
+            <button type="button" className="chart-refresh" onClick={minute.refresh} disabled={minute.busy}>
+              {minute.busy ? 'در حال دریافت…' : 'تازه‌سازی نمودار ۱ دقیقه‌ای'}
+            </button>
+            {minute.error && <p className="inline-notice" role="alert">{minute.error}</p>}
+            {chartDelayed && <p className="inline-notice">آخرین کندل ۱ دقیقه‌ای با تأخیر است. زمان بسته‌شدن را بررسی کنید.</p>}
+          </>}
+          {chartCandle ? <>
+            <Chart key={data.mode + timeframe} data={chart} showOil={showOil && hasChartOil} />
+            <div className="chart-foot">
+              <span><i className="color-key" /> طلا · دلار/اونس</span>
+              <label><input type="checkbox" checked={showOil && hasChartOil} disabled={!hasChartOil} onChange={event => setShowOil(event.target.checked)} />
+                <i className="color-key oil" /> نفت WTI · دلار/بشکه{!hasChartOil && ' · داده موجود نیست'}</label>
+            </div>
+          </> : <p className="chart-empty" role="status">{onlineMinute
+            ? (minute.error ? 'نمودار ۱ دقیقه‌ای در دسترس نیست.' : 'در حال دریافت کندل‌های ۱ دقیقه‌ای…')
+            : timeframe === '1m' ? 'برای نمایش این بازه، در بخش منبع داده فایل CSV با کندل‌های ۱ دقیقه‌ای وارد کنید.' : 'کندل کامل برای این بازه موجود نیست.'}</p>}
         </section>
 
         <section className="panel signal">
-          <div className="panel-head"><div><h2>{historical ? 'سیگنال آخرین کندل تاریخی' : 'وضعیت سیگنال'}</h2><p>{data.mode === 'demo' ? 'نتیجهٔ آزمایشی' : modes[data.mode]}</p></div></div>
+          <div className="panel-head"><div><h2>{historical ? 'سیگنال آخرین کندل تاریخی' : 'وضعیت سیگنال'}</h2><p>{data.mode === 'demo' ? 'نتیجهٔ آزمایشی' : modes[data.mode]} · ورود بر اساس کندل ۱۵ دقیقه‌ای</p></div></div>
           <div className={'signal-badge ' + tone(signalDirection)}>{action(signalDirection)}</div>
           <label className="field">استراتژی
             <select value={strategy} onChange={event => setStrategy(event.target.value)}>{Object.entries(strategies).map(([id, title]) =>
@@ -237,8 +256,11 @@ export default function Dashboard({ initial }) {
             <label className="field">هزینهٔ رفت‌وبرگشت (دلار/اونس)<input type="number" dir="ltr" min="0" max="100" step="0.01"
               required value={cost} onChange={event => setCost(event.target.value)} /></label>
             {mode === 'import' && <>
-              <label className="field">CSV طلا (۱۵ دقیقه‌ای)<input name="goldCsv" type="file" accept=".csv,text/csv" required /></label>
-              <label className="field">CSV نفت WTI (۱۵ دقیقه‌ای)<input name="oilCsv" type="file" accept=".csv,text/csv" /></label>
+              <label className="field">تایم‌فریم فایل‌های قیمت<select name="csvInterval" defaultValue="15m">
+                <option value="15m">۱۵ دقیقه</option><option value="1m">۱ دقیقه</option>
+              </select></label>
+              <label className="field">CSV طلا<input name="goldCsv" type="file" accept=".csv,text/csv" required /></label>
+              <label className="field">CSV نفت WTI<input name="oilCsv" type="file" accept=".csv,text/csv" /></label>
             </>}
             {mode !== 'demo' && <>
               <label className="field">CSV تقویم خبری<input name="newsCsv" type="file" accept=".csv,text/csv" /></label>

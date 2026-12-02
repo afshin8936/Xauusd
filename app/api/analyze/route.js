@@ -1,5 +1,5 @@
-import { analyze } from '../../../lib/engine.mjs';
-import { demoData, officialCalendar, InputError, marketData, parseCandles, parseNews } from '../../../lib/data.mjs';
+import { aggregate, analyze } from '../../../lib/engine.mjs';
+import { clipChart, MINUTE, QUARTER, demoData, officialCalendar, InputError, marketData, parseCandles, parseNews } from '../../../lib/data.mjs';
 
 export const runtime = 'nodejs';
 const LIMIT = 18 * 1024 * 1024;
@@ -52,10 +52,13 @@ export function GET() {
 
 export async function POST(request) {
   try {
-    const { mode, goldCsv, oilCsv, newsCsv, newsFrom, newsTo, cost } = await readJson(request);
+    const { mode, goldCsv, oilCsv, newsCsv, newsFrom, newsTo, cost, csvInterval = '15m' } = await readJson(request);
     if (!['demo', 'import', 'online'].includes(mode) ||
         typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0 || cost > 100) {
       throw new InputError('حالت داده یا هزینهٔ معامله معتبر نیست.');
+    }
+    if (mode === 'import' && !['1m', '15m'].includes(csvInterval)) {
+      throw new InputError('تایم‌فریم CSV باید ۱ یا ۱۵ دقیقه باشد.');
     }
     for (const csv of [goldCsv, oilCsv, newsCsv]) {
       if (csv != null && typeof csv !== 'string') throw new InputError('ورودی CSV معتبر نیست.');
@@ -68,11 +71,20 @@ export async function POST(request) {
       throw new InputError('تاریخ‌های خبر باید داخل بازهٔ پوشش تقویم باشند.');
     }
     const demo = mode === 'demo' ? demoData() : null;
-    const series = demo ?? (mode === 'online' ? await marketData(now) : {
-      gold: parseCandles(goldCsv || '', now),
-      oil: oilCsv ? parseCandles(oilCsv, now) : [],
-    });
-    if (series.gold.length < 420) throw new InputError('حداقل ۴۲۰ کندل بستهٔ ۱۵ دقیقه‌ای طلا لازم است.');
+    let series = demo;
+    if (mode === 'online') series = await marketData(now);
+    if (mode === 'import') {
+      const span = csvInterval === '1m' ? MINUTE : QUARTER;
+      const gold = parseCandles(goldCsv || '', now, span);
+      const oil = oilCsv ? parseCandles(oilCsv, now, span) : [];
+      series = span === MINUTE ? {
+        gold: aggregate(gold, QUARTER, MINUTE), oil: aggregate(oil, QUARTER, MINUTE),
+        minuteChart: clipChart(gold, oil, MINUTE),
+      } : { gold, oil };
+    }
+    if (series.gold.length < 420) {
+      throw new InputError('حداقل ۴۲۰ کندل کامل ۱۵ دقیقه‌ای طلا برای تحلیل لازم است. در حالت ۱ دقیقه‌ای، فایل باید دست‌کم ۶٬۳۰۰ کندل داشته باشد.');
+    }
     const internalEvents = officialCalendar.entries.filter(
       event => !coverage || event.t < coverage[0] || event.t >= coverage[1],
     );

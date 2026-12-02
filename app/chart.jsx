@@ -3,13 +3,23 @@ import { useEffect, useRef, useState } from 'react';
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const day = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', month: 'short', day: 'numeric' });
+const fa = new Intl.NumberFormat('fa-IR');
 const clock = new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', hour: '2-digit', minute: '2-digit' });
 
 export default function Chart({ data, showOil }) {
   const canvas = useRef(null);
   const [hover, setHover] = useState(null);
   const [width, setWidth] = useState(0);
-  const bars = data.gold.slice(-(width < 560 ? 43 : 82));
+  const [timeZoom, setTimeZoom] = useState(0);
+  const [priceZoom, setPriceZoom] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const defaultCount = width < 560 ? 43 : 82;
+  const count = Math.min(data.gold.length, Math.max(12, Math.round(defaultCount / (1.35 ** timeZoom))));
+  const maxOffset = data.gold.length - count;
+  const position = Math.min(offset, maxOffset);
+  const end = data.gold.length - position;
+  const bars = data.gold.slice(end - count, end);
+  const priceScale = 1.3 ** priceZoom;
   const active = bars.find(bar => bar.t === hover) || bars.at(-1);
   const oilByTime = new Map(data.oil.map(bar => [bar.t, bar.close]));
 
@@ -32,8 +42,9 @@ export default function Chart({ data, showOil }) {
     const step = (x1 - x0) / bars.length;
     const max = Math.max(...bars.map(b => b.high));
     const min = Math.min(...bars.map(b => b.low));
-    const pad = (max - min || 1) * 0.08;
-    const y = price => y1 - (price - min + pad) / (max - min + pad * 2) * (y1 - y0);
+    const range = (max - min || 1) * 1.16 / priceScale;
+    const upper = (max + min + range) / 2;
+    const y = price => y0 + (upper - price) / range * (y1 - y0);
     ctx.font = '12px system-ui';
     ctx.lineWidth = 1;
     for (let i = 0; i <= 5; i++) {
@@ -41,7 +52,7 @@ export default function Chart({ data, showOil }) {
       ctx.strokeStyle = '#ece9e1';
       ctx.beginPath(); ctx.moveTo(x0, row); ctx.lineTo(x1, row); ctx.stroke();
       ctx.fillStyle = '#68655d';
-      ctx.fillText(number.format(max + pad - i * (max - min + 2 * pad) / 5), x1 + 6, row + 4);
+      ctx.fillText(number.format(upper - i * range / 5), x1 + 6, row + 4);
     }
     const tick = Math.ceil(bars.length / (width < 560 ? 4 : 7));
     const startDay = day.format(bars[0].t), finalDay = day.format(bars.at(-1).t);
@@ -53,11 +64,14 @@ export default function Chart({ data, showOil }) {
         ctx.fillStyle = '#68655d';
         ctx.fillText(startDay === finalDay ? clock.format(bar.t) : day.format(bar.t) + ' ' + clock.format(bar.t), Math.max(0, x - 8), height - 8);
       }
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
       const color = bar.close >= bar.open ? '#17816b' : '#bf5f52';
       ctx.strokeStyle = color; ctx.fillStyle = color;
       ctx.beginPath(); ctx.moveTo(x, y(bar.high)); ctx.lineTo(x, y(bar.low)); ctx.stroke();
       const top = Math.min(y(bar.open), y(bar.close)), body = Math.abs(y(bar.open) - y(bar.close));
       ctx.fillRect(x - step * 0.32, top, step * 0.64, Math.max(1.3, body));
+      ctx.restore();
       if (bar.t === hover) {
         ctx.strokeStyle = '#827b67'; ctx.setLineDash([3, 4]);
         ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, height - 26); ctx.stroke();
@@ -68,10 +82,14 @@ export default function Chart({ data, showOil }) {
       const points = bars.map(bar => oilByTime.get(bar.t));
       const values = points.filter(value => value != null);
       const low = Math.min(...values), high = Math.max(...values);
+      const oilRange = (high - low || 0.1) * 1.20 / priceScale;
+      const oilUpper = (high + low + oilRange) / 2;
       const top = y1 + 17, bottom = height - 29;
       ctx.strokeStyle = '#eae2cf';
       ctx.beginPath(); ctx.moveTo(x0, top); ctx.lineTo(x1, top); ctx.stroke();
-      const oilY = value => bottom - (high === low ? 0.5 : (value - low) / (high - low)) * (bottom - top - 7);
+      const oilY = value => top + (oilUpper - value) / oilRange * (bottom - top);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x0, top, x1 - x0, bottom - top); ctx.clip();
       ctx.strokeStyle = '#b78329'; ctx.lineWidth = 1.8;
       ctx.beginPath();
       points.forEach((value, i) => {
@@ -81,9 +99,10 @@ export default function Chart({ data, showOil }) {
         else ctx.lineTo(x, vertical);
       });
       ctx.stroke();
+      ctx.restore();
       ctx.fillStyle = '#90651f';
-      ctx.fillText(values.length ? number.format(high) : 'WTI —', x1 + 6, top + 11);
-      if (values.length && low !== high) ctx.fillText(number.format(low), x1 + 6, bottom);
+      ctx.fillText(values.length ? number.format(oilUpper) : 'WTI —', x1 + 6, top + 11);
+      if (values.length) ctx.fillText(number.format(oilUpper - oilRange), x1 + 6, bottom);
     }
   });
 
@@ -93,7 +112,35 @@ export default function Chart({ data, showOil }) {
     setHover(bars[index]?.t ?? null);
   }
 
+  function pan(direction) {
+    setOffset(Math.max(0, Math.min(maxOffset, position + direction * Math.ceil(count / 2))));
+    setHover(null);
+  }
+
   return <>
+    <div className="chart-tools" aria-label="کنترل‌های نمودار">
+      <div className="chart-tool-group" role="group" aria-label="زوم افقی (زمان)">
+        <span>افقی</span>
+        <button type="button" aria-label="بزرگ‌نمایی افقی" disabled={timeZoom >= 6 || count <= 12}
+          onClick={() => setTimeZoom(timeZoom + 1)}>+</button>
+        <button type="button" aria-label="کوچک‌نمایی افقی" disabled={timeZoom <= -5 || count === data.gold.length}
+          onClick={() => setTimeZoom(timeZoom - 1)}>−</button>
+      </div>
+      <div className="chart-tool-group" role="group" aria-label="زوم عمودی (قیمت)">
+        <span>عمودی</span>
+        <button type="button" aria-label="بزرگ‌نمایی عمودی" disabled={priceZoom >= 5}
+          onClick={() => setPriceZoom(priceZoom + 1)}>+</button>
+        <button type="button" aria-label="کوچک‌نمایی عمودی" disabled={priceZoom <= -4}
+          onClick={() => setPriceZoom(priceZoom - 1)}>−</button>
+      </div>
+      <div className="chart-tool-group" role="group" aria-label="جابه‌جایی در زمان">
+        <button type="button" disabled={position >= maxOffset} onClick={() => pan(1)}>قدیمی‌تر</button>
+        <button type="button" disabled={!position} onClick={() => pan(-1)}>جدیدتر</button>
+      </div>
+      <button type="button" className="chart-reset" disabled={!timeZoom && !priceZoom && !position}
+        onClick={() => { setTimeZoom(0); setPriceZoom(0); setOffset(0); setHover(null); }}>بازنشانی</button>
+      <small className="chart-view" aria-live="polite">{fa.format(count)} کندل · مقیاس قیمت {fa.format(Math.round(priceScale * 100))}٪</small>
+    </div>
     <div className="ohlc" dir="ltr">
       {active && <><time>{day.format(active.t)} · {clock.format(active.t)}</time>
         {Object.keys({ O: 1, H: 1, L: 1, C: 1 }).map((label, i) =>

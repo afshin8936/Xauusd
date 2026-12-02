@@ -118,3 +118,17 @@ code { display: inline-block; background: #f4f0e5; border-radius: 4px; padding: 
   .form-grid { grid-template-columns: minmax(0, 1fr) }
   td, th { padding-inline: 8px }
 }
+.chart-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; padding: 8px 0 10px; border-top: 1px solid #f0ece3 }
+.chart-tool-group { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--line); padding: 3px; border-radius: 7px; background: #f7f4ed }
+.chart-tool-group span { padding-inline: 5px; font-size: .79rem; color: var(--muted) }
+.chart-tool-group button, .chart-reset, .chart-refresh { background: #fffdfa; border: 1px solid #e4dccb; border-radius: 5px; min-height: 31px; min-width: 29px; padding: 3px 7px; color: var(--ink); font-size: .8rem }
+.chart-tool-group button:hover:not(:disabled), .chart-reset:hover:not(:disabled), .chart-refresh:hover:not(:disabled) { background: #f4e9d1 }
+.chart-tool-group button:disabled, .chart-reset:disabled, .chart-refresh:disabled { cursor: default; opacity: .46 }
+.chart-view { color: var(--muted); font-size: .78rem; margin-inline-start: auto }
+.chart-empty { min-height: 175px; display: grid; align-items: center; padding: 12px; color: var(--muted); line-height: 1.7 }
+.chart-refresh { margin-bottom: 8px }
+@media (max-width: 600px) {
+  .segments { width: 100%; justify-content: space-between }
+  .segments button { padding-inline: 6px }
+  .chart-tool-group button, .chart-reset, .chart-refresh { min-height: 36px }
+}

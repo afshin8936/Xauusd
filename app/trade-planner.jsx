@@ -1,58 +1,102 @@
 'use client';
 import { useState } from 'react';
-import { PLAN_LOTS, planTrade } from '../lib/trade-plan.mjs';
+import { planTrade } from '../lib/trade-plan.mjs';
 
 const messages = {
-  contract: 'مشخصات قرارداد دلاری نماد را از رابط MT5 به‌روز دریافت کنید.',
-  volume: 'مشخصات نماد MT5 حجم ۰٫۰۱ لات را نمی‌پذیرد.',
-  input: 'سرمایه، هدف، سقف ضرر و هر سه قیمت را کامل وارد کنید.',
-  levels: 'حد ضرر و حد سود باید دو طرف قیمت ورود باشند.',
+  input: 'سرمایه، هدف سود و سقف ضرر را با عدد مثبت وارد کنید. فاصله‌ها در صورت ورود باید مثبت باشند.',
   capital: 'سقف ضرر روزانه از سرمایه بیشتر است.',
 };
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const integer = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 });
-const inputNames = { capital: 'سرمایهٔ ابتدای روز (دلار)', entry: 'قیمت ورود', stop: 'قیمت حد ضرر', target: 'قیمت حد سود' };
+const lots = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 10 });
+const us = value => <bdi dir="ltr">{money.format(value)}</bdi>;
+const volume = value => <bdi dir="ltr">{lots.format(value)}</bdi>;
+
+function scenarioText(row) {
+  if (row.maxLots === 0) return 'حداقل لات بروکر از بودجهٔ این سناریو بیشتر است.';
+  if (row.maxLots == null || row.winsAtMax == null) return '—';
+  if (row.goalLots == null || row.winsAtMax > row.count) return 'هدف با این سقف ریسک و تعداد معامله دست‌یافتنی نیست.';
+  return <>با حداکثر لات، حداقل {integer.format(row.winsAtMax)} برد از {integer.format(row.count)} معامله</>;
+}
 
 export default function TradePlanner({ contract, cost, signal }) {
-  const [values, setValues] = useState({ capital: '', entry: '', stop: '', target: '', goal: '', limit: '', goalUnit: 'USD', limitUnit: 'USD' });
-  const result = planTrade({ ...values, ...Object.fromEntries(
-    ['capital', 'entry', 'stop', 'target', 'goal', 'limit'].map(key => [key, Number(values[key])]),
-  ), cost, contract });
-  const edit = (name, value) => setValues(previous => ({ ...previous, [name]: value }));
+  const [values, setValues] = useState({
+    capital: '', stopDistance: '', targetDistance: '', goal: '', limit: '', goalUnit: 'USD', limitUnit: 'USD',
+  });
+  const [submitted, setSubmitted] = useState(null);
+  const result = submitted && planTrade({ ...submitted, cost, contract });
+  function edit(name, value) {
+    setValues(previous => ({ ...previous, [name]: value }));
+    setSubmitted(null);
+  }
   function copySignal() {
     setValues(previous => ({ ...previous,
-      entry: signal.entry.toFixed(5), stop: signal.stop.toFixed(5), target: signal.target.toFixed(5),
+      stopDistance: String(Number(Math.abs(signal.entry - signal.stop).toFixed(8))),
+      targetDistance: String(Number(Math.abs(signal.target - signal.entry).toFixed(8))),
     }));
+    setSubmitted(null);
   }
+  function submit(event) {
+    event.preventDefault();
+    setSubmitted({
+      ...values, capital: Number(values.capital), goal: Number(values.goal), limit: Number(values.limit),
+      stopDistance: values.stopDistance === '' ? null : Number(values.stopDistance),
+      targetDistance: values.targetDistance === '' ? null : Number(values.targetDistance),
+    });
+  }
+
   return <section className="panel input-panel" id="trade-plan">
-    <div className="panel-head"><div><h2>برنامهٔ روزانه با {PLAN_LOTS} لات</h2>
-      <p>برآورد دلاری سود و ضرر از فاصلهٔ قیمت‌ها و اندازهٔ قرارداد نماد MT5</p></div>
-      {signal && <button className="chart-reset" type="button" onClick={copySignal}>گرفتن قیمت‌های سیگنال فعلی</button>}
+    <div className="panel-head"><div><h2>محاسبه‌گر لات و بودجهٔ روزانه</h2>
+      <p>مقایسهٔ سناریوی ۳ و ۴ معامله با حجم یکسان در هر معامله</p></div>
     </div>
-    <div className="form-grid">
-      {Object.entries(inputNames).map(([key, title]) => <label className="field" key={key}>{title}
-        <input type="number" step="any" min="0" dir="ltr" value={values[key]} onChange={event => edit(key, event.target.value)} />
-      </label>)}
-      {[['goal', 'هدف سود روزانه'], ['limit', 'سقف ضرر روزانه']].map(([key, title]) => <div className="plan-limit" key={key}>
-        <label className="field">{title}<input type="number" step="any" min="0" dir="ltr" value={values[key]}
-          onChange={event => edit(key, event.target.value)} /></label>
-        <label className="field">واحد {title}<select value={values[key + 'Unit']} onChange={event => edit(key + 'Unit', event.target.value)}>
-          <option value="USD">دلار</option><option value="percent">درصد سرمایه</option>
-        </select></label>
-      </div>)}
-    </div>
-    {result.issue ? <p className="footnote" role="status">{messages[result.issue]}</p> : <>
+    <form onSubmit={submit}>
+      <div className="form-grid">
+        <label className="field">سرمایهٔ ابتدای روز (دلار)
+          <input required type="number" step="any" min="0" dir="ltr" value={values.capital} onChange={event => edit('capital', event.target.value)} />
+        </label>
+        {[['goal', 'هدف سود روزانه'], ['limit', 'سقف ضرر روزانه']].map(([key, title]) => <div className="plan-limit" key={key}>
+          <label className="field">{title}<input required type="number" step="any" min="0" dir="ltr" value={values[key]}
+            onChange={event => edit(key, event.target.value)} /></label>
+          <label className="field">واحد {title}<select aria-label={'واحد ' + title} value={values[key + 'Unit']} onChange={event => edit(key + 'Unit', event.target.value)}>
+            <option value="USD">دلار</option><option value="percent">درصد سرمایه</option>
+          </select></label>
+        </div>)}
+      </div>
+      <fieldset className="paper-filters">
+        <legend>فاصله‌ها برای محاسبهٔ لات</legend>
+        <div className="form-grid">
+          <label className="field">فاصلهٔ حد ضرر از ورود (دلار/اونس)
+            <input type="number" step="any" min="0" dir="ltr" value={values.stopDistance} onChange={event => edit('stopDistance', event.target.value)} />
+          </label>
+          <label className="field">فاصلهٔ حد سود از ورود (دلار/اونس)
+            <input type="number" step="any" min="0" dir="ltr" value={values.targetDistance} onChange={event => edit('targetDistance', event.target.value)} />
+          </label>
+        </div>
+        <p className="footnote">مثلاً ورود ۳۰۰۰ و حد ضرر ۲۹۹۵ یعنی فاصلهٔ ۵ دلار/اونس. برای محاسبهٔ بودجهٔ هر معامله، می‌تونی فاصله‌ها رو خالی بذاری.</p>
+        {signal && <button className="chart-reset" type="button" onClick={copySignal}>گرفتن فاصله‌ها از سیگنال فعلی</button>}
+      </fieldset>
+      <button className="primary" type="submit">محاسبه</button>
+    </form>
+    {result?.issue && <p className="inline-notice" role="alert">{messages[result.issue]}</p>}
+    {result && !result.issue && <div className="plan-result" aria-live="polite">
       <dl className="levels daily-levels">
-        <div><dt>خالص یک معامله در حد سود</dt><dd dir="ltr">{money.format(result.win)}</dd></div>
-        <div><dt>زیان یک معامله در حد ضرر</dt><dd dir="ltr">{money.format(result.loss)}</dd></div>
-        <div><dt>اندازهٔ موقعیت</dt><dd>{result.ounces} اونس</dd></div>
+        <div><dt>هدف سود روزانه</dt><dd>{us(result.dailyGoal)}</dd></div>
+        <div><dt>سقف ضرر روزانه</dt><dd>{us(result.dailyLimit)}</dd></div>
       </dl>
-      <p className="footnote">هدف {money.format(result.dailyGoal)} · سقف ضرر {money.format(result.dailyLimit)} · هزینهٔ رفت‌وبرگشت {money.format(cost * result.ounces)} برای یک معامله</p>
-      {result.requiredWins === null ? <p className="inline-notice">حد سود واردشده هزینهٔ مدل‌شده را پوشش نمی‌دهد.</p> :
-        <p>در سناریوی بدون باخت، برای رسیدن به هدف دست‌کم <strong>{integer.format(result.requiredWins)} برد</strong> لازم است.</p>}
-      {result.maxLosses === 0 ? <p className="inline-notice">ضرر یک معامله با این حد و ۰٫۰۱ لات از سقف روزانه بیشتر است.</p> :
-        <p>با این حد ضرر، حداکثر <strong>{integer.format(result.maxLosses)} ضرر کامل</strong> در بودجهٔ روز جا می‌گیرد.</p>}
-    </>}
-    <p className="footnote">این اعداد سناریو هستند. مارجین، لغزش اجرا و تغییر هزینهٔ واقعی در آن‌ها محاسبه نشده‌اند. هدف درصدی بالا به‌معنی فرصت معاملاتی بیشتر نیست.</p>
+      <div className="scroll"><table>
+        <thead><tr><th>معامله در روز</th><th>بودجهٔ ضرر هر معامله</th><th>سهم از هدف سود</th>
+          <th>حداکثر لات طبق سقف ضرر</th><th>حداقل لات برای هدف با برد همهٔ معاملات</th><th>نتیجهٔ سناریو</th></tr></thead>
+        <tbody>{result.rows.map(row => <tr key={row.count}>
+          <th scope="row">{integer.format(row.count)} معامله</th><td>{us(row.budget)}</td><td>{us(row.goalPerTrade)}</td>
+          <td>{row.maxLots == null ? '—' : row.maxLots === 0 ? 'بدون حجم مجاز' : volume(row.maxLots)}</td>
+          <td>{row.goalLots == null ? '—' : volume(row.goalLots)}</td><td>{scenarioText(row)}</td>
+        </tr>)}</tbody>
+      </table></div>
+      {!result.hasContract && <p className="footnote">برای محاسبهٔ لات، اتصال به MT5 و مشخصات نماد با ارز سود USD لازم است.</p>}
+      {submitted.stopDistance == null && <p className="footnote">برای دیدن حداکثر لات، فاصلهٔ حد ضرر از ورود رو وارد کن.</p>}
+      {submitted.targetDistance == null && <p className="footnote">برای مقایسه با هدف سود، فاصلهٔ حد سود از ورود رو هم وارد کن.</p>}
+      {!result.targetCoversCost && <p className="inline-notice">حد سود این سناریو هزینهٔ مدل‌شده رو پوشش نمی‌ده.</p>}
+    </div>}
+    <p className="footnote">این اعداد سناریو هستند. تعداد فرصت‌های واقعی، مارجین و لغزش قیمت در محاسبه لحاظ نمی‌شن.</p>
   </section>;
 }

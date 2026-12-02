@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Chart from './chart';
 import { useLiveGold } from './use-live-gold';
+import { entryStrategies, strategies } from '../lib/strategies.mjs';
 import { mergeMinuteChart } from '../lib/live-candles.mjs';
 import { useMinuteChart } from './use-minute-chart';
 
@@ -13,7 +14,6 @@ const format = value => value == null ? '—' : prices.format(value);
 const directionLabel = value => value === 1 ? 'صعودی' : value === -1 ? 'نزولی' : 'خنثی';
 const action = value => value === 1 ? 'خرید' : value === -1 ? 'فروش' : 'انتظار';
 const tone = value => value === 1 ? 'positive' : value === -1 ? 'negative' : 'neutral';
-const strategies = { pullback: 'پولبک در روند', breakout: 'شکست محدوده' };
 const modes = { demo: 'دادهٔ آزمایشی', import: 'فایل تاریخی', online: 'منبع آنلاین' };
 const timeframes = { '1m': '۱ دقیقه', '15m': '۱۵ دقیقه', '1h': '۱ ساعت', '4h': '۴ ساعت' };
 const storageKey = 'xau-gold-desk-paper-v1';
@@ -27,7 +27,7 @@ function savePreference(key, value) {
 export default function Dashboard({ initial, onlineConfigured }) {
   const [data, setData] = useState(initial);
   const [mode, setMode] = useState(onlineConfigured ? 'online' : 'demo');
-  const [strategy, setStrategy] = useState('pullback');
+  const [strategy, setStrategy] = useState('combined');
   const [oilFilter, setOilFilter] = useState(true);
   const [timeframe, setTimeframe] = useState('15m');
   const [showOil, setShowOil] = useState(true);
@@ -141,6 +141,20 @@ export default function Dashboard({ initial, onlineConfigured }) {
   const approachingEvent = data.mode === 'online' && data.upcoming.find(event => Math.abs(event.t - clock) <= 30 * 60_000);
   const signalValid = !(data.mode === 'online' && (error || outdated || approachingEvent));
   const signalDirection = signalValid ? signal.direction : 0;
+  const blockers = {
+    trend: 'روندهای ۱ و ۴ ساعته هم‌جهت نیستند یا دادهٔ کافی وجود ندارد.',
+    setup: 'الگوی ورود روی آخرین کندل بستهٔ ۱۵ دقیقه تأیید نشد.',
+    freshness: 'آخرین کندل ۱۵ دقیقه‌ای قدیمی است.',
+  };
+  const failed = signal.checks.find(check => check.id !== 'setup' && !check.ok) ??
+    signal.checks.find(check => !check.ok);
+  const waitReason = approachingEvent ? 'توقف سیگنال در بازهٔ ' + approachingEvent.title :
+    outdated ? blockers.freshness :
+    !signalValid ? 'دادهٔ تازه از منبع آنلاین دریافت نشد.' :
+    (blockers[failed?.id] ?? failed?.label ?? 'شرایط ورود کامل نشده است.');
+  const risk = signalDirection ? Math.abs(signal.entry - signal.stop) : 0;
+  const rewardRatio = risk > 0 ? Math.abs(signal.target - signal.entry) / risk : null;
+  const selectedPaper = paper.filter(row => row.name === strategy && row.oil === String(Number(oilFilter)));
   const confirmedChart = onlineMinute ? minute.chart : data.charts[timeframe];
   const chart = onlineMinute ? mergeMinuteChart(confirmedChart, goldLive.bars) : confirmedChart;
   const chartCandle = confirmedChart?.gold.at(-1);
@@ -228,20 +242,34 @@ export default function Dashboard({ initial, onlineConfigured }) {
         <section className="panel signal">
           <div className="panel-head"><div><h2>{historical ? 'سیگنال آخرین کندل تاریخی' : 'وضعیت سیگنال'}</h2><p>{data.mode === 'demo' ? 'نتیجهٔ آزمایشی' : modes[data.mode]} · ورود بر اساس کندل ۱۵ دقیقه‌ای</p></div></div>
           <div className={'signal-badge ' + tone(signalDirection)}>{action(signalDirection)}</div>
-          <label className="field">استراتژی
-            <select value={strategy} onChange={event => setStrategy(event.target.value)}>{Object.entries(strategies).map(([id, title]) =>
-              <option key={id} value={id}>{title}</option>)}</select>
-          </label>
-          <label className="toggle"><input checked={oilFilter} type="checkbox" onChange={event => setOilFilter(event.target.checked)} /> فیلتر نفت WTI</label>
-          {outdated && <p className="inline-notice">آخرین کندل طلا قدیمی است. داده‌ها را دوباره دریافت کنید.</p>}
-          {approachingEvent && <p className="inline-notice">توقف سیگنال در بازهٔ {approachingEvent.title}</p>}
-          <ul className="checks">{signal.checks.map(({ label, ok }) =>
-            <li key={label}><span className={ok ? 'pass' : ''} aria-label={ok ? 'برقرار' : 'برقرار نیست'}>{ok ? '✓' : '−'}</span>{label}</li>)}</ul>
-          {signalDirection !== 0 && <dl className="levels">
-            <div><dt>ورود مرجع</dt><dd>{format(signal.entry)}</dd></div>
-            <div><dt>حد ضرر</dt><dd>{format(signal.stop)}</dd></div>
-            <div><dt>هدف</dt><dd>{format(signal.target)}</dd></div>
-          </dl>}
+          <div className="signal-controls">
+            <label className="field">روش سیگنال
+              <select value={strategy} onChange={event => setStrategy(event.target.value)}>{Object.entries(strategies).map(([id, title]) =>
+                <option key={id} value={id}>{title}</option>)}</select>
+            </label>
+            <label className="toggle"><input checked={oilFilter} type="checkbox" onChange={event => setOilFilter(event.target.checked)} /> فیلتر نفت WTI</label>
+          </div>
+          {signal.setups && <div className="signal-votes">
+            <p>تأیید الگوی ورود <strong>{fa.format(signal.setups.filter(setup => setup.confirmed).length)} از {fa.format(signal.setups.length)}</strong></p>
+            <ul>{signal.setups.map(setup => <li key={setup.id}>
+              {entryStrategies[setup.id]} <span className={setup.confirmed ? 'positive' : ''}>{setup.confirmed ? 'تأیید شد' : 'تأیید نشد'}</span>
+            </li>)}</ul>
+          </div>}
+          {signalDirection ? <>
+            <dl className="levels">
+              <div><dt>ورود مرجع</dt><dd>{format(signal.entry)}</dd></div>
+              <div><dt>حد ضرر</dt><dd>{format(signal.stop)}</dd></div>
+              <div><dt>هدف</dt><dd>{format(signal.target)}</dd></div>
+            </dl>
+            <p className="footnote">نسبت سود بالقوه به ریسک <bdi dir="ltr">{format(rewardRatio)}:1</bdi></p>
+            {data.signalExpiresAt && <p className="footnote">اعتبار ورود تا {date.format(data.signalExpiresAt)} تهران</p>}
+          </> : <p className="inline-notice">{waitReason}</p>}
+          <p className="signal-time">زمان کندل تحلیل‌شده · {date.format(data.time)} تهران</p>
+          <details className="signal-detail">
+            <summary>جزئیات شرایط ورود</summary>
+            <ul className="checks">{signal.checks.map(({ id, label, ok }) =>
+              <li key={id}><span className={ok ? 'pass' : ''} aria-label={ok ? 'برقرار' : 'برقرار نیست'}>{ok ? '✓' : '−'}</span>{label}</li>)}</ul>
+          </details>
         </section>
       </div>
 
@@ -314,13 +342,13 @@ export default function Dashboard({ initial, onlineConfigured }) {
       </section>
 
       {(mode === 'online' || paper.length > 0) && <section className="panel paper">
-        <div className="panel-head"><div><h2>ثبت آزمایشی سیگنال‌های آنلاین</h2><p>ذخیره در همین مرورگر</p></div></div>
-        {paper.length > 0 ? <div className="scroll"><table>
+        <div className="panel-head"><div><h2>ثبت آزمایشی سیگنال‌های آنلاین</h2><p>{strategies[strategy]} · {oilFilter ? 'با فیلتر نفت' : 'بدون فیلتر نفت'} · ذخیره در همین مرورگر</p></div></div>
+        {selectedPaper.length > 0 ? <div className="scroll"><table>
           <thead><tr><th>زمان سیگنال</th><th>استراتژی</th><th>نفت</th><th>جهت</th><th>ورود مرجع</th><th>حد ضرر</th><th>هدف</th></tr></thead>
-          <tbody>{paper.slice(0, 20).map(row => <tr key={row.id}><td>{date.format(row.t)}</td><td>{strategies[row.name]}</td>
+          <tbody>{selectedPaper.slice(0, 20).map(row => <tr key={row.id}><td>{date.format(row.t)}</td><td>{strategies[row.name]}</td>
             <td>{row.oil === '1' ? 'با فیلتر' : 'بدون فیلتر'}</td><td>{action(row.direction)}</td><td>{format(row.entry)}</td>
             <td>{format(row.stop)}</td><td>{format(row.target)}</td></tr>)}</tbody></table></div>
-          : <p className="footnote">هنوز سیگنال آنلاینی ثبت نشده است.</p>}
+          : <p className="footnote">برای روش و فیلتر انتخابی هنوز سیگنال آنلاینی ثبت نشده است.</p>}
       </section>}
     </div>
   </main>;
